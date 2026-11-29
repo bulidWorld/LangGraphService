@@ -45,6 +45,9 @@ def _a2a_error_summary(message: Any) -> str | None:
     parts = message.get("parts")
     if not isinstance(parts, list):
         return None
+    structured_text = _a2a_message_text(message)
+    if structured_text:
+        return structured_text[:1000]
     texts = [part["text"] for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str)]
     return "\n".join(texts)[:1000] or None
 
@@ -60,7 +63,16 @@ def _a2a_message_text(message: Any) -> str | None:
     parts = message.get("parts")
     if not isinstance(parts, list):
         return None
-    texts = [part["text"] for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str)]
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if isinstance(part.get("text"), str):
+            texts.append(part["text"])
+            continue
+        data = part.get("data")
+        if isinstance(data, dict) and data.get("type") == "MESSAGE" and isinstance(data.get("text"), str):
+            texts.append(data["text"])
     return "\n".join(texts) or None
 
 
@@ -81,26 +93,7 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
             continue
         event_type = data.get("type")
         if event_type == "MESSAGE":
-            text = data.get("text")
-            if not isinstance(text, str):
-                text = part.get("text")
-            if not isinstance(text, str):
-                continue
-            task_id = (
-                state.latest_a2a_activity.get("correlation", {}).get("taskId", "")
-                if state.latest_a2a_activity else state.content["run"]["runId"]
-            )
-            _, delta = state.add_activity("a2a_task", "远端消息", {
-                "correlation": {"taskId": task_id},
-                "status": "completed",
-                "output": {
-                    "taskId": task_id,
-                    "status": {"state": "TASK_STATE_COMPLETED"},
-                    "update": {"message": {"parts": [{"text": text}]}},
-                },
-                "finishedAt": iso_now(),
-            })
-            yield delta
+            # MESSAGE 文本随父级 a2a_task 的原始 update 保留，避免为同一协议事件重复建活动。
             continue
         if event_type not in {"TOOL_EXECUTION_START", "TOOL_EXECUTION_END"}:
             continue
@@ -128,22 +121,69 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
             continue
 
         item = state.active_by_tool_call.pop(tool_call_id, None)
+        if item is None:
+            # 某些 SDK 只在结束事件补发 toolCallId；用工具名关联尚未结束的同名调用。
+            tool_name = data.get("toolName")
+            if isinstance(tool_name, str) and tool_name:
+                fallback = next(
+                    (
+                        (active_id, active_item)
+                        for active_id, active_item in state.active_by_tool_call.items()
+                        if active_item.get("type") == "a2a_tool_execution"
+                        and active_item.get("tool", {}).get("name") == tool_name
+                    ),
+                    None,
+                )
+                if fallback is not None:
+                    active_id, item = fallback
+                    state.active_by_tool_call.pop(active_id, None)
         error = data.get("error")
         result = data.get("result")
+        tool_status = data.get("status")
+        exit_code = data.get("exitCode")
+        failed = bool(error) or (
+            isinstance(tool_status, str) and tool_status.casefold() in {"error", "failed", "failure"}
+        ) or (isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0)
+        if tool_status is not None or exit_code is not None:
+            result = {
+                **({"result": result} if result is not None else {}),
+                **({"status": tool_status} if tool_status is not None else {}),
+                **({"exitCode": exit_code} if exit_code is not None else {}),
+            }
+        error_summary = str(error)[:1000] if error else (
+            f"远端工具退出码：{exit_code}"
+            if failed and isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0
+            else f"远端工具状态：{tool_status}" if failed and tool_status else None
+        )
         if item is not None:
-            failed = bool(error)
-            yield state.update_activity(item, {
+            values = {
                 "status": "failed" if failed else "completed",
                 "finishedAt": iso_now(),
                 "output": result,
-                "error": str(error)[:1000] if failed else None,
+                "error": error_summary,
+            }
+            if tool_call_id != item.get("correlation", {}).get("toolCallId"):
+                values["correlation"] = {"toolCallId": tool_call_id}
+            yield state.update_activity(item, {
+                **values,
             })
+        else:
+            # 收到结束事件但没有匹配的开始事件时，仍为这次远端调用生成最终活动。
+            _, delta = state.add_activity("a2a_tool_execution", data.get("toolName") or "远端工具", {
+                "tool": {"name": data.get("toolName") or "远端工具", "server": "a2a-agent"},
+                "correlation": {"toolCallId": tool_call_id},
+                "status": "failed" if failed else "completed",
+                "finishedAt": iso_now(),
+                "output": result,
+                "error": error_summary,
+            })
+            yield delta
         content = str(error) if error else json.dumps(result, ensure_ascii=False, default=str)
         yield ToolCallResultEvent(
             messageId=part.get("messageId") or f"a2a-result-{tool_call_id}",
             toolCallId=tool_call_id,
             content=content,
-            metadata={"isError": True} if error else None,
+            metadata={"isError": True} if failed else None,
         )
 
 
@@ -232,7 +272,7 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
     state.latest_a2a_activity, delta = state.add_activity("a2a_task", "远端任务", values)
     # 新增 patch 必须先发送，确保客户端收到后续更新时对应数组项已存在。
     yield delta
-    # 每个收到的 A2A 状态条目单独新增，并立即标记为 completed。
+    # 立即发送当前状态增量；状态由远端 TaskStatus 或 MESSAGE 事件映射得出。
     yield state.update_activity(state.latest_a2a_activity, {
         "status": values["status"], "finishedAt": values["finishedAt"],
         "output": values["output"], "error": values["error"],

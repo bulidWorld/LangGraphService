@@ -84,29 +84,41 @@ class A2AProgressActivityTest(unittest.TestCase):
         state = ActivityState(RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[]))
         handler = CustomEventHandler()
         start_progress = {
-            "taskId": "task-tools",
+            "taskId": "da4c8911-fb13-49ed-89ea-ba4b4281e133",
             "status": {
                 "state": "TASK_STATE_WORKING",
-                "message": {"parts": [{"data": {
+                "message": {
+                    "messageId": "46d699fb-eff0-4ed5-807d-030ecb8d274c",
+                    "contextId": "9c4c9320-0d08-4442-bece-bf606b99d6ee",
+                    "taskId": "da4c8911-fb13-49ed-89ea-ba4b4281e133",
+                    "role": "ROLE_AGENT",
+                    "parts": [{"data": {
                     "type": "TOOL_EXECUTION_START",
-                    "toolCallId": "exec-1",
                     "toolName": "commandExecution",
-                    "arguments": {"command": "ls"},
-                }}]},
+                    "toolCallId": "exec-9b404ca7-b021-4e41-acb7-5bf4af4fb86e",
+                    }}]},
             },
-            "update": {"statusUpdate": {"taskId": "task-tools"}},
+            "update": {"statusUpdate": {"taskId": "da4c8911-fb13-49ed-89ea-ba4b4281e133"}},
         }
         end_progress = {
-            "taskId": "task-tools",
+            "taskId": "da4c8911-fb13-49ed-89ea-ba4b4281e133",
             "status": {
                 "state": "TASK_STATE_WORKING",
-                "message": {"parts": [{"data": {
+                "message": {
+                    "messageId": "30ffd05b-4eda-455e-8a45-95d36cd93fdb",
+                    "contextId": "9c4c9320-0d08-4442-bece-bf606b99d6ee",
+                    "taskId": "da4c8911-fb13-49ed-89ea-ba4b4281e133",
+                    "role": "ROLE_AGENT",
+                    "parts": [{"data": {
+                    "result": "redacted command output",
+                    "status": "completed",
                     "type": "TOOL_EXECUTION_END",
-                    "toolCallId": "exec-1",
-                    "result": {"exitCode": 0},
-                }}]},
+                    "toolName": "commandExecution",
+                    "exitCode": 0.0,
+                    "toolCallId": "exec-9b404ca7-b021-4e41-acb7-5bf4af4fb86e",
+                    }}]},
             },
-            "update": {"statusUpdate": {"taskId": "task-tools"}},
+            "update": {"statusUpdate": {"taskId": "da4c8911-fb13-49ed-89ea-ba4b4281e133"}},
         }
 
         start_events = list(handler.handle(
@@ -119,11 +131,18 @@ class A2AProgressActivityTest(unittest.TestCase):
         tool = state.content["events"][1]
         self.assertEqual(tool["type"], "a2a_tool_execution")
         self.assertEqual(tool["tool"]["name"], "commandExecution")
-        self.assertEqual(tool["correlation"]["toolCallId"], "exec-1")
+        self.assertEqual(tool["correlation"]["toolCallId"], "exec-9b404ca7-b021-4e41-acb7-5bf4af4fb86e")
         self.assertEqual(tool["status"], "completed")
-        self.assertEqual(tool["output"], {"exitCode": 0})
+        self.assertEqual(tool["output"], {
+            "result": "redacted command output", "status": "completed", "exitCode": 0.0,
+        })
         self.assertTrue(any(event.type == EventType.TOOL_CALL_START for event in start_events))
         self.assertTrue(any(event.type == EventType.TOOL_CALL_RESULT for event in end_events))
+        self.assertTrue(any(
+            event.type == EventType.ACTIVITY_DELTA
+            and any(operation.path == "/events/1/status" for operation in event.patch)
+            for event in end_events
+        ))
         self.validator.validate(state.content)
 
     def test_message_part_creates_completed_a2a_activity(self) -> None:
@@ -148,11 +167,12 @@ class A2AProgressActivityTest(unittest.TestCase):
             CustomEvent(name=A2A_PROGRESS_EVENT, value=progress), state,
         ))
 
-        message_activity = state.content["events"][1]
+        message_activity = state.content["events"][0]
         self.assertEqual(message_activity["type"], "a2a_task")
         self.assertEqual(message_activity["status"], "completed")
-        self.assertEqual(message_activity["output"]["update"]["message"]["parts"][0]["text"], "执行结果已生成")
+        self.assertEqual(message_activity["output"]["status"]["message"]["parts"][0]["data"]["text"], "执行结果已生成")
         self.assertIsNotNone(message_activity["finishedAt"])
+        self.assertEqual(len(state.content["events"]), 1)
         self.validator.validate(state.content)
 
     def test_plain_text_status_message_activity_is_completed(self) -> None:
@@ -185,6 +205,62 @@ class A2AProgressActivityTest(unittest.TestCase):
         self.assertEqual(activity["status"], "completed")
         self.assertIsNotNone(activity["finishedAt"])
         self.assertEqual(activity["output"]["status"]["state"], "TASK_STATE_WORKING")
+        self.validator.validate(state.content)
+
+    def test_structured_message_part_marks_progress_completed(self) -> None:
+        """验证 data.type=MESSAGE 的文本 part 会结束对应 AG-UI 活动。
+
+        参数：无。
+        返回值：无；活动状态未标记 completed 时断言失败。
+        """
+        message = {
+            "messageId": "eec29e01-d926-4da8-bea8-5862b8328388",
+            "contextId": "9c4c9320-0d08-4442-bece-bf606b99d6ee",
+            "taskId": "da4c8911-fb13-49ed-89ea-ba4b4281e133",
+            "role": "ROLE_AGENT",
+            "parts": [{"data": {
+                "type": "MESSAGE", "text": "正在同步仓库分支 customize",
+            }}],
+        }
+        progress = {
+            "taskId": message["taskId"],
+            "status": {"state": "TASK_STATE_WORKING"},
+            "update": {"message": message},
+        }
+        state = ActivityState(RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[]))
+
+        list(CustomEventHandler().handle(
+            CustomEvent(name=A2A_PROGRESS_EVENT, value=progress), state,
+        ))
+
+        activity = state.content["events"][0]
+        self.assertEqual(activity["status"], "completed")
+        self.assertIsNotNone(activity["finishedAt"])
+        self.validator.validate(state.content)
+
+    def test_tool_exit_code_marks_a2a_tool_failed(self) -> None:
+        """验证扩展协议的非零 exitCode 会将远端工具活动标为 failed。
+
+        参数：无。
+        返回值：无；工具活动未按退出码失败时断言失败。
+        """
+        state = ActivityState(RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[]))
+        handler = CustomEventHandler()
+        for tool_event in (
+            {"type": "TOOL_EXECUTION_START", "toolCallId": "exec-fail", "toolName": "commandExecution"},
+            {"type": "TOOL_EXECUTION_END", "toolCallId": "exec-fail", "status": "completed", "exitCode": 2},
+        ):
+            progress = {
+                "taskId": "task-tools",
+                "status": {"state": "TASK_STATE_WORKING", "message": {"parts": [{"data": tool_event}]}},
+                "update": {"statusUpdate": {"taskId": "task-tools"}},
+            }
+            list(handler.handle(CustomEvent(name=A2A_PROGRESS_EVENT, value=progress), state))
+
+        tool_activity = next(item for item in state.content["events"] if item["type"] == "a2a_tool_execution")
+        self.assertEqual(tool_activity["status"], "failed")
+        self.assertEqual(tool_activity["output"], {"status": "completed", "exitCode": 2})
+        self.assertIn("退出码：2", tool_activity["error"])
         self.validator.validate(state.content)
 
 
