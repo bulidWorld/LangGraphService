@@ -99,7 +99,7 @@
     "CodingAgentResponsePartData": {
       "title": "Coding Agent Response Part Data",
       "type": "object",
-      "description": "响应模型：定义服务端返回给客户端的结构化事件，仅用于响应中的 CodingAgentResponseMessagePart.data。字段名以 Codex SDK 提供的数据为准；SDK 未提供的字段可以省略。",
+      "description": "响应模型：定义服务端返回给客户端的结构化事件，仅用于响应中的 CodingAgentResponseMessagePart.data。字段名以 Codex SDK 提供的数据为准；SDK 未提供的字段可以省略。流式响应中的 MESSAGE、TOOL_EXECUTION_START 和 TOOL_EXECUTION_END 应放在 statusUpdate.status.message.parts[].data；artifactUpdate.artifact.parts[] 保留给生成的附件内容，不用于承载这些过程事件。",
       "properties": {
         "type": {
           "type": "string",
@@ -171,13 +171,117 @@
     },
     "CodingAgentResponseMessagePart": {
       "title": "Coding Agent Response Message Part",
-      "description": "响应模型：服务端返回的 A2A 消息 part。其 data（如果存在）按 CodingAgentResponsePartData 解释。",
+      "description": "响应模型：服务端返回的 A2A 消息 part。其 data（如果存在）按 CodingAgentResponsePartData 解释。流式过程事件应作为 statusUpdate.status.message.parts[] 返回；该模型不用于 artifactUpdate 中的附件内容。",
       "allOf": [
         {"$ref": "./a2a.json#/$defs/Part"},
         {
           "properties": {
             "data": {"$ref": "#/$defs/CodingAgentResponsePartData"}
           }
+        }
+      ]
+    },
+    "CodingAgentAttachmentPart": {
+      "title": "Coding Agent Attachment Part",
+      "description": "流式 artifactUpdate 中的附件 part。必须且只能包含文件内容定位字段之一：text、raw 或 url；不得使用 data 承载 MESSAGE 或工具执行过程事件。",
+      "allOf": [
+        {"$ref": "./a2a.json#/$defs/Part"},
+        {
+          "type": "object",
+          "anyOf": [
+            {"required": ["text"]},
+            {"required": ["raw"]},
+            {"required": ["url"]}
+          ],
+          "not": {"required": ["data"]}
+        }
+      ]
+    },
+    "CodingAgentStreamingStatusUpdateEvent": {
+      "title": "Coding Agent Streaming Status Update Event",
+      "description": "Coding Agent 流式状态事件。status.message.parts 中每个 part 必须是扩展响应事件，支持 MESSAGE、TOOL_EXECUTION_START 和 TOOL_EXECUTION_END。",
+      "allOf": [
+        {"$ref": "./a2a.json#/$defs/TaskStatusUpdateEvent"},
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "allOf": [
+                {"$ref": "./a2a.json#/$defs/TaskStatus"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "allOf": [
+                        {"$ref": "./a2a.json#/$defs/Message"},
+                        {
+                          "type": "object",
+                          "properties": {
+                            "parts": {
+                              "type": "array",
+                              "items": {"$ref": "#/$defs/CodingAgentResponseMessagePart"}
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "CodingAgentStreamingArtifactUpdateEvent": {
+      "title": "Coding Agent Streaming Artifact Update Event",
+      "description": "Coding Agent 流式附件事件。artifact.parts 必须是附件 part，不接受结构化响应事件 data。",
+      "allOf": [
+        {"$ref": "./a2a.json#/$defs/TaskArtifactUpdateEvent"},
+        {
+          "type": "object",
+          "properties": {
+            "artifact": {
+              "allOf": [
+                {"$ref": "./a2a.json#/$defs/Artifact"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "parts": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {"$ref": "#/$defs/CodingAgentAttachmentPart"}
+                    }
+                  },
+                  "required": ["parts"]
+                }
+              ]
+            }
+          },
+          "required": ["artifact"]
+        }
+      ]
+    },
+    "CodingAgentStreamResponse": {
+      "title": "Coding Agent Stream Response",
+      "description": "Coding Agent SendStreamingMessage 的响应事件联合模型。statusUpdate 使用 CodingAgentStreamingStatusUpdateEvent 承载消息和工具过程事件；artifactUpdate 使用 CodingAgentStreamingArtifactUpdateEvent 承载附件。",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "statusUpdate": {"$ref": "#/$defs/CodingAgentStreamingStatusUpdateEvent"}
+          },
+          "required": ["statusUpdate"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "artifactUpdate": {"$ref": "#/$defs/CodingAgentStreamingArtifactUpdateEvent"}
+          },
+          "required": ["artifactUpdate"],
+          "additionalProperties": false
         }
       ]
     },

@@ -213,6 +213,9 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
     if message is None:
         message = update.get("message")
     message_text = _a2a_message_text(message)
+    # A2A 可用普通 text part 承载一次完整的 MESSAGE；该 AG-UI 活动表示单条事件，应该结束。
+    if message_text and status == "running":
+        status = "completed"
     progress_output = {
         "taskId": task_id,
         "status": task_status,

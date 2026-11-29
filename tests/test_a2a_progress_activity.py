@@ -75,6 +75,118 @@ class A2AProgressActivityTest(unittest.TestCase):
         self.assertIsNotNone(state.content["events"][0]["finishedAt"])
         self.validator.validate(state.content)
 
+    def test_status_update_message_emits_a2a_tool_lifecycle(self) -> None:
+        """验证新版协议的 statusUpdate.message 承载工具开始和结束事件。
+
+        参数：无。
+        返回值：无；工具活动或 AG-UI 工具事件不符合预期时断言失败。
+        """
+        state = ActivityState(RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[]))
+        handler = CustomEventHandler()
+        start_progress = {
+            "taskId": "task-tools",
+            "status": {
+                "state": "TASK_STATE_WORKING",
+                "message": {"parts": [{"data": {
+                    "type": "TOOL_EXECUTION_START",
+                    "toolCallId": "exec-1",
+                    "toolName": "commandExecution",
+                    "arguments": {"command": "ls"},
+                }}]},
+            },
+            "update": {"statusUpdate": {"taskId": "task-tools"}},
+        }
+        end_progress = {
+            "taskId": "task-tools",
+            "status": {
+                "state": "TASK_STATE_WORKING",
+                "message": {"parts": [{"data": {
+                    "type": "TOOL_EXECUTION_END",
+                    "toolCallId": "exec-1",
+                    "result": {"exitCode": 0},
+                }}]},
+            },
+            "update": {"statusUpdate": {"taskId": "task-tools"}},
+        }
+
+        start_events = list(handler.handle(
+            CustomEvent(name=A2A_PROGRESS_EVENT, value=start_progress), state,
+        ))
+        end_events = list(handler.handle(
+            CustomEvent(name=A2A_PROGRESS_EVENT, value=end_progress), state,
+        ))
+
+        tool = state.content["events"][1]
+        self.assertEqual(tool["type"], "a2a_tool_execution")
+        self.assertEqual(tool["tool"]["name"], "commandExecution")
+        self.assertEqual(tool["correlation"]["toolCallId"], "exec-1")
+        self.assertEqual(tool["status"], "completed")
+        self.assertEqual(tool["output"], {"exitCode": 0})
+        self.assertTrue(any(event.type == EventType.TOOL_CALL_START for event in start_events))
+        self.assertTrue(any(event.type == EventType.TOOL_CALL_RESULT for event in end_events))
+        self.validator.validate(state.content)
+
+    def test_message_part_creates_completed_a2a_activity(self) -> None:
+        """验证协议 MESSAGE 事件生成的 AG-UI 活动状态为 completed。
+
+        参数：无。
+        返回值：无；消息活动未完成时断言失败。
+        """
+        progress = {
+            "taskId": "task-message",
+            "status": {
+                "state": "TASK_STATE_WORKING",
+                "message": {"parts": [{"data": {
+                    "type": "MESSAGE", "text": "执行结果已生成",
+                }}]},
+            },
+            "update": {"statusUpdate": {"taskId": "task-message"}},
+        }
+        state = ActivityState(RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[]))
+
+        list(CustomEventHandler().handle(
+            CustomEvent(name=A2A_PROGRESS_EVENT, value=progress), state,
+        ))
+
+        message_activity = state.content["events"][1]
+        self.assertEqual(message_activity["type"], "a2a_task")
+        self.assertEqual(message_activity["status"], "completed")
+        self.assertEqual(message_activity["output"]["update"]["message"]["parts"][0]["text"], "执行结果已生成")
+        self.assertIsNotNone(message_activity["finishedAt"])
+        self.validator.validate(state.content)
+
+    def test_plain_text_status_message_activity_is_completed(self) -> None:
+        """验证普通文本 message 即使远端任务仍为 WORKING，其 AG-UI 事件活动也会结束。
+
+        参数：无。
+        返回值：无；事件活动状态不符合预期时断言失败。
+        """
+        progress = {
+            "taskId": "task-text-message",
+            "status": {
+                "state": "TASK_STATE_WORKING",
+                "message": {"role": "ROLE_AGENT", "parts": [{"text": "Codex 终端命令结束"}]},
+            },
+            "update": {"statusUpdate": {
+                "taskId": "task-text-message",
+                "status": {
+                    "state": "TASK_STATE_WORKING",
+                    "message": {"role": "ROLE_AGENT", "parts": [{"text": "Codex 终端命令结束"}]},
+                },
+            }},
+        }
+        state = ActivityState(RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[]))
+
+        list(CustomEventHandler().handle(
+            CustomEvent(name=A2A_PROGRESS_EVENT, value=progress), state,
+        ))
+
+        activity = state.content["events"][0]
+        self.assertEqual(activity["status"], "completed")
+        self.assertIsNotNone(activity["finishedAt"])
+        self.assertEqual(activity["output"]["status"]["state"], "TASK_STATE_WORKING")
+        self.validator.validate(state.content)
+
 
 if __name__ == "__main__":
     unittest.main()
