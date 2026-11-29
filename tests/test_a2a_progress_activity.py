@@ -2,17 +2,98 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+from collections.abc import AsyncIterator
 from pathlib import Path
+from unittest.mock import Mock
 
 import jsonschema
 import yaml
-from ag_ui.core.events import CustomEvent, EventType
+from ag_ui.core.events import CustomEvent, EventType, RunFinishedEvent, RunStartedEvent
 from ag_ui.core.types import RunAgentInput
+from ag_ui.encoder import EventEncoder
 
 from k8s_ops_agent.a2a_client.graph import A2A_PROGRESS_EVENT
+from k8s_ops_agent.activity.events import event_generator
 from k8s_ops_agent.activity.handlers import CustomEventHandler
 from k8s_ops_agent.activity.state import ActivityState
+
+
+class A2AToolStreamTest(unittest.IsolatedAsyncioTestCase):
+    """验证服务通过 SSE 活动增量发送远端工具调用。"""
+
+    async def test_remote_tool_calls_only_emit_activity_updates(self) -> None:
+        """重放四次远端工具调用，并覆盖仅在结束时提供调用标识的兼容路径。
+
+        参数：无。
+        返回值：无；SSE 活动缺失、顺序错误或出现工具调用事件时断言失败。
+        """
+        request = RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[])
+        calls = (
+            ("exec-1", "commandExecution"),
+            ("exec-2", "commandExecution"),
+            ("exec-3", "fileChange"),
+            ("exec-4", "commandExecution"),
+            ("exec-5", "commandExecution"),
+        )
+        events = [RunStartedEvent(thread_id=request.thread_id, run_id=request.run_id)]
+        for call_id, name in calls:
+            for phase in ("START", "END"):
+                data = {"type": f"TOOL_EXECUTION_{phase}", "toolName": name}
+                if call_id != "exec-5" or phase == "END":
+                    data["toolCallId"] = call_id
+                if phase == "END":
+                    data.update(status="completed", result="模拟工具结果")
+                else:
+                    data["arguments"] = {"value": "模拟工具参数"}
+                events.append(CustomEvent(name=A2A_PROGRESS_EVENT, value={
+                    "taskId": "task-tools",
+                    "status": {"state": "TASK_STATE_WORKING", "message": {"parts": [{"data": data}]}},
+                }))
+        events.append(CustomEvent(name=A2A_PROGRESS_EVENT, value={
+            "taskId": "task-tools",
+            "status": {"state": "TASK_STATE_COMPLETED"},
+        }))
+        events.append(RunFinishedEvent(thread_id=request.thread_id, run_id=request.run_id))
+
+        async def run(_request: RunAgentInput) -> AsyncIterator[RunStartedEvent | CustomEvent | RunFinishedEvent]:
+            """模拟适配器依次产生远端进度和运行事件。
+
+            参数：_request 为服务传入的运行请求。
+            返回值：按接收顺序产生模拟事件的异步生成器。
+            """
+            for event in events:
+                yield event
+
+        agent = Mock(run=run)
+        payloads = [
+            json.loads(chunk.removeprefix("data: "))
+            async for chunk in event_generator(request, request, agent, EventEncoder())
+        ]
+        self.assertEqual(payloads[-1]["type"], "RUN_FINISHED")
+        self.assertFalse(any(payload["type"].startswith("TOOL_CALL_") for payload in payloads))
+        patches = [
+            patch
+            for payload in payloads if payload["type"] == "ACTIVITY_DELTA"
+            for patch in payload["patch"]
+        ]
+        tools = [
+            patch["value"] for patch in patches
+            if patch["op"] == "add" and patch["value"].get("type") == "a2a_tool_execution"
+        ]
+        self.assertEqual(
+            [tool["correlation"]["toolCallId"] for tool in tools],
+            ["exec-1", "exec-2", "exec-3", "exec-4", "commandExecution"],
+        )
+        for tool in tools:
+            self.assertEqual(tool["status"], "running")
+            self.assertEqual(tool["input"], {"value": "模拟工具参数"})
+            path = f"/events/{tool['sequence'] - 1}"
+            updates = {patch["path"]: patch["value"] for patch in patches if patch["path"].startswith(path + "/")}
+            self.assertEqual(updates[f"{path}/status"], "completed")
+            self.assertEqual(updates[f"{path}/output"]["result"], "模拟工具结果")
+        self.assertEqual(updates[f"{path}/correlation"], {"toolCallId": "exec-5"})
 
 
 class A2AProgressActivityTest(unittest.TestCase):
@@ -136,8 +217,7 @@ class A2AProgressActivityTest(unittest.TestCase):
         self.assertEqual(tool["output"], {
             "result": "redacted command output", "status": "completed", "exitCode": 0.0,
         })
-        self.assertTrue(any(event.type == EventType.TOOL_CALL_START for event in start_events))
-        self.assertTrue(any(event.type == EventType.TOOL_CALL_RESULT for event in end_events))
+        self.assertFalse(any(event.type.value.startswith("TOOL_CALL_") for event in start_events + end_events))
         self.assertTrue(any(
             event.type == EventType.ACTIVITY_DELTA
             and any(operation.path == "/events/1/status" for operation in event.patch)

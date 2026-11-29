@@ -7,9 +7,6 @@ from typing import Any, Protocol
 from ag_ui.core.events import (
     BaseEvent,
     EventType,
-    ToolCallArgsEvent,
-    ToolCallResultEvent,
-    ToolCallStartEvent,
     CustomEvent,
 )
 
@@ -77,10 +74,10 @@ def _a2a_message_text(message: Any) -> str | None:
 
 
 def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEvent]:
-    """把扩展 A2A 消息中的工具生命周期映射为 AG-UI 工具事件。
+    """把扩展 A2A 消息中的工具生命周期映射为远端工具活动。
 
     参数：message 为包含 data part 的 A2A 消息；state 为当前活动状态。
-    返回值：工具活动增量及对应的 AG-UI 工具调用事件。
+    返回值：用于创建或更新 a2a_tool_execution 条目的活动增量。
     """
     if not isinstance(message, dict) or not isinstance(message.get("parts"), list):
         return
@@ -107,7 +104,6 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
             if not isinstance(tool_name, str) or not tool_name:
                 tool_name = "远端工具"
             arguments = data.get("arguments")
-            arguments_text = json.dumps(arguments, ensure_ascii=False, default=str)
             item, delta = state.add_activity("a2a_tool_execution", tool_name, {
                 "tool": {"name": tool_name, "server": "a2a-agent"},
                 "correlation": {"toolCallId": tool_call_id},
@@ -115,9 +111,6 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
             })
             state.active_by_tool_call[tool_call_id] = item
             yield delta
-            yield ToolCallStartEvent(toolCallId=tool_call_id, toolCallName=tool_name)
-            if arguments is not None:
-                yield ToolCallArgsEvent(toolCallId=tool_call_id, delta=arguments_text)
             continue
 
         item = state.active_by_tool_call.pop(tool_call_id, None)
@@ -137,6 +130,7 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
                 if fallback is not None:
                     active_id, item = fallback
                     state.active_by_tool_call.pop(active_id, None)
+        # 远端状态和退出码共同决定活动结果，原始结果仍保留在输出中。
         error = data.get("error")
         result = data.get("result")
         tool_status = data.get("status")
@@ -164,9 +158,7 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
             }
             if tool_call_id != item.get("correlation", {}).get("toolCallId"):
                 values["correlation"] = {"toolCallId": tool_call_id}
-            yield state.update_activity(item, {
-                **values,
-            })
+            yield state.update_activity(item, values)
         else:
             # 收到结束事件但没有匹配的开始事件时，仍为这次远端调用生成最终活动。
             _, delta = state.add_activity("a2a_tool_execution", data.get("toolName") or "远端工具", {
@@ -178,13 +170,6 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
                 "error": error_summary,
             })
             yield delta
-        content = str(error) if error else json.dumps(result, ensure_ascii=False, default=str)
-        yield ToolCallResultEvent(
-            messageId=part.get("messageId") or f"a2a-result-{tool_call_id}",
-            toolCallId=tool_call_id,
-            content=content,
-            metadata={"isError": True} if failed else None,
-        )
 
 
 class RawEventHandler:
