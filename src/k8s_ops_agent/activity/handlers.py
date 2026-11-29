@@ -223,9 +223,13 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
         remote_state = state_names.get(remote_state, remote_state)
     update = progress.get("update")
     update = update if isinstance(update, dict) else {}
-    if remote_state == "TASK_STATE_COMPLETED":
-        # 完成状态事件的 message 是远端任务最终内容，保留其原始结构供 RUN_FINISHED 使用。
-        state.a2a_completed_result = task_status.get("message") or update.get("message")
+    message = task_status.get("message")
+    if message is None:
+        message = update.get("message")
+    message_text = _a2a_message_text(message)
+    if remote_state == "TASK_STATE_COMPLETED" and message_text:
+        # 保存远端完成答复的文本供 RUN_FINISHED 使用。
+        state.a2a_completed_text = message_text
     status = {
         "TASK_STATE_COMPLETED": "completed",
         "TASK_STATE_FAILED": "failed",
@@ -234,10 +238,6 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
         "TASK_STATE_INPUT_REQUIRED": "awaiting_input",
         "TASK_STATE_AUTH_REQUIRED": "awaiting_auth",
     }.get(remote_state, "running")
-    message = task_status.get("message")
-    if message is None:
-        message = update.get("message")
-    message_text = _a2a_message_text(message)
     # A2A 可用普通 text part 承载一次完整的 MESSAGE；该 AG-UI 活动表示单条事件，应该结束。
     if message_text and status == "running":
         status = "completed"
@@ -633,10 +633,10 @@ class RunFinishedHandler:
         yield from state.ensure_snapshot()
         outcome = getattr(event, "outcome", None)
         interrupted = getattr(outcome, "type", None) == "interrupt"
-        if not interrupted and state.final_message_parts:
+        if not interrupted and state.a2a_completed_text is not None:
+            event.result = state.a2a_completed_text
+        elif not interrupted and state.final_message_parts:
             event.result = "".join(state.final_message_parts)
-        elif not interrupted and state.a2a_completed_result is not None:
-            event.result = state.a2a_completed_result
         event.timestamp = event.timestamp or timestamp_ms()
         status = "awaiting_approval" if interrupted else "completed"
         approval_activities_marked = False

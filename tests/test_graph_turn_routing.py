@@ -42,12 +42,20 @@ class GraphTurnRoutingTest(unittest.IsolatedAsyncioTestCase):
             response = await FakeListChatModel(responses=[decision_text]).ainvoke(messages)
             return TurnRouting.model_validate_json(response.text)
 
+        completed_message = {
+            "role": "ROLE_AGENT",
+            "parts": [{"data": {"type": "MESSAGE", "text": "远端完成答复"}}],
+        }
         cases = {
             "empty": ([], True),
             "status_only": (
                 [{"statusUpdate": {"status": {"state": "TASK_STATE_COMPLETED"}}}], True
             ),
             "text": ([{"message": {"parts": [{"text": "远端答复"}]}}], False),
+            "completed": ([{"statusUpdate": {
+                "taskId": "remote-task",
+                "status": {"state": "TASK_STATE_COMPLETED", "message": completed_message},
+            }}], False),
             "artifact": ([{"artifactUpdate": {"artifact": {"parts": [{"data": {"value": 1}}]}}}], False),
         }
         for case, (events, expects_fallback) in cases.items():
@@ -98,6 +106,8 @@ class GraphTurnRoutingTest(unittest.IsolatedAsyncioTestCase):
                 if expects_fallback:
                     self.assertEqual(outputs[-1]["result"], fallback_text)
                     self.assertEqual(state.values["messages"][-1].text, fallback_text)
+                elif case == "completed":
+                    self.assertEqual(outputs[-1]["result"], "远端完成答复")
                 else:
                     self.assertIsNone(outputs[-1].get("result"))
 

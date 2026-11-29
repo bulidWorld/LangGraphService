@@ -1,0 +1,53 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: AG-UI RUN_FINISHED 事件
+description: 定义本服务发送的 RUN_FINISHED 事件及其可选的运行结果。
+type: object
+required: [type, threadId, runId]
+properties:
+  type:
+    const: RUN_FINISHED
+  threadId:
+    type: string
+    description: AG-UI 会话标识。
+  runId:
+    type: string
+    description: 本次运行的标识。
+  timestamp:
+    type: integer
+    description: 事件创建时间，Unix 毫秒。
+  result:
+    type: string
+    description: 优先返回 A2A 远端完成消息中的文本片段，按原顺序以换行拼接。远端没有文本时返回本地最终答复。等待审批或无可用答复时可省略。
+  usage:
+    type: array
+    description: 可选的 Token 用量，每项对应一个提供商和模型。
+    items:
+      $ref: '#/$defs/tokenUsage'
+additionalProperties: true
+
+$defs:
+  tokenUsage:
+    type: object
+    properties:
+      provider: {type: string}
+      model: {type: string}
+      inputTokens: {$ref: '#/$defs/tokenCount'}
+      outputTokens: {$ref: '#/$defs/tokenCount'}
+      totalTokens: {$ref: '#/$defs/tokenCount'}
+      reasoningTokens: {$ref: '#/$defs/tokenCount'}
+      cachedInputTokens: {$ref: '#/$defs/tokenCount'}
+      cacheWriteInputTokens: {$ref: '#/$defs/tokenCount'}
+  tokenCount:
+    type: integer
+    minimum: 0
+    maximum: 9007199254740991
+
+examples:
+  - type: RUN_FINISHED
+    threadId: thread-1
+    runId: run-1
+    result: 集群检查已完成。
+  - type: RUN_FINISHED
+    threadId: thread-1
+    runId: run-2
+    result: 远端任务已完成。

@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import jsonschema
 import yaml
-from ag_ui.core.events import CustomEvent, EventType, RunFinishedEvent, RunStartedEvent
+from ag_ui.core.events import CustomEvent, EventType, RunFinishedEvent, RunStartedEvent, TextMessageChunkEvent
 from ag_ui.core.types import RunAgentInput
 from ag_ui.encoder import EventEncoder
 
@@ -94,6 +94,41 @@ class A2AToolStreamTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(updates[f"{path}/status"], "completed")
             self.assertEqual(updates[f"{path}/output"]["result"], "模拟工具结果")
         self.assertEqual(updates[f"{path}/correlation"], {"toolCallId": "exec-5"})
+
+    async def test_completed_remote_message_takes_precedence(self) -> None:
+        """验证远端完成消息优先于本地文本，并能保留到 SSE 结束事件。
+
+        参数：无。
+        返回值：无；结束事件未携带远端消息时断言失败。
+        """
+        request = RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[])
+        message = {
+            "parts": [
+                {"text": "远端答复"},
+                {"data": {"type": "MESSAGE", "text": "检查完成"}},
+                {"data": {"count": 2}},
+            ],
+        }
+
+        async def run(_request: RunAgentInput) -> AsyncIterator[TextMessageChunkEvent | CustomEvent | RunFinishedEvent]:
+            """模拟本地文本和先后到达的两条远端完成事件。
+
+            参数：_request 为服务传入的运行请求。
+            返回值：按接收顺序产生模拟事件的异步生成器。
+            """
+            yield TextMessageChunkEvent(message_id="local", role="assistant", delta="正在转交")
+            for status in (
+                {"state": "TASK_STATE_COMPLETED", "message": message},
+                {"state": "TASK_STATE_COMPLETED"},
+            ):
+                yield CustomEvent(name=A2A_PROGRESS_EVENT, value={"taskId": "remote", "status": status})
+            yield RunFinishedEvent(thread_id=request.thread_id, run_id=request.run_id)
+
+        payloads = [
+            json.loads(chunk.removeprefix("data: "))
+            async for chunk in event_generator(request, request, Mock(run=run), EventEncoder())
+        ]
+        self.assertEqual(payloads[-1]["result"], "远端答复\n检查完成")
 
 
 class A2AProgressActivityTest(unittest.TestCase):

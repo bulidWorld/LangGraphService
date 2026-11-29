@@ -130,9 +130,10 @@ class A2AClient:
                     logger.info(
                         "A2A 流事件已接收",
                         extra={
-                            "log_type": "business", "rpc_method": method,
-                            "event_index": event_count, **_response_summary(result),
-                            **response_log_fields(result),
+                            "log_type": "business",
+                            "rpc_method": method,
+                            "event_index": event_count,
+                            "response_body": result,
                         },
                     )
                     yield result
@@ -198,13 +199,17 @@ def _response_summary(response: dict[str, Any]) -> dict[str, Any]:
     返回值：包含响应类别、任务标识和任务状态的结构化摘要。
     """
     task = response.get("task") if isinstance(response.get("task"), dict) else {}
-    status = task.get("status") if isinstance(task.get("status"), dict) else {}
-    message = response.get("message") if isinstance(response.get("message"), dict) else {}
+    update = response.get("statusUpdate") or response.get("status_update")
+    update = update if isinstance(update, dict) else {}
+    status = update.get("status") or task.get("status")
+    status = status if isinstance(status, dict) else {}
+    message = response.get("message") or status.get("message")
     return {
         "response_kind": next((key for key in ("task", "message", "statusUpdate", "artifactUpdate") if key in response), "unknown"),
-        "task_id": task.get("id") or response.get("taskId") or response.get("task_id"),
+        "task_id": task.get("id") or update.get("taskId") or update.get("task_id")
+        or response.get("taskId") or response.get("task_id"),
         "task_state": status.get("state"),
         "artifact_count": len(task.get("artifacts", [])) if isinstance(task.get("artifacts"), list) else 0,
-        "message_present": bool(message),
+        "message_present": isinstance(message, dict) and bool(message),
         "response_keys": sorted(response.keys()),
     }
