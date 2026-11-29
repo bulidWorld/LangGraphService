@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import copy
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
@@ -77,7 +78,7 @@ class ActivityState:
             timestamp=timestamp_ms(),
             message_id=self.activity_id,
             activity_type=self.activity_type,
-            content=self.content,
+            content=copy.deepcopy(self.content),
         )
 
     def patch(self, operations: list[dict[str, Any]]) -> ActivityDeltaEvent:
@@ -91,7 +92,7 @@ class ActivityState:
             timestamp=timestamp_ms(),
             message_id=self.activity_id,
             activity_type=self.activity_type,
-            patch=operations,
+            patch=copy.deepcopy(operations),
         )
 
     def add_activity(self, kind: str, title: str, extra: dict[str, Any] | None = None) -> tuple[dict[str, Any], ActivityDeltaEvent]:

@@ -86,10 +86,18 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
                 text = part.get("text")
             if not isinstance(text, str):
                 continue
+            task_id = (
+                state.latest_a2a_activity.get("correlation", {}).get("taskId", "")
+                if state.latest_a2a_activity else state.content["run"]["runId"]
+            )
             _, delta = state.add_activity("a2a_task", "远端消息", {
-                "correlation": {"taskId": state.content["run"]["runId"]},
+                "correlation": {"taskId": task_id},
                 "status": "completed",
-                "output": {"text": text},
+                "output": {
+                    "taskId": task_id,
+                    "status": {"state": "TASK_STATE_COMPLETED"},
+                    "update": {"message": {"parts": [{"text": text}]}},
+                },
                 "finishedAt": iso_now(),
             })
             yield delta
@@ -123,17 +131,19 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
         error = data.get("error")
         result = data.get("result")
         if item is not None:
+            failed = bool(error)
             yield state.update_activity(item, {
-                "status": "failed" if error else "completed",
+                "status": "failed" if failed else "completed",
                 "finishedAt": iso_now(),
                 "output": result,
-                "error": error,
+                "error": str(error)[:1000] if failed else None,
             })
         content = str(error) if error else json.dumps(result, ensure_ascii=False, default=str)
         yield ToolCallResultEvent(
             messageId=part.get("messageId") or f"a2a-result-{tool_call_id}",
             toolCallId=tool_call_id,
             content=content,
+            metadata={"isError": True} if error else None,
         )
 
 
@@ -203,12 +213,17 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
     if message is None:
         message = update.get("message")
     message_text = _a2a_message_text(message)
+    progress_output = {
+        "taskId": task_id,
+        "status": task_status,
+        "update": update,
+    }
     values = {
         "correlation": {"taskId": task_id},
-        "status": "completed",
-        "output": {"text": message_text} if message_text is not None else None,
+        "status": status,
+        "output": progress_output,
         "error": _a2a_error_summary(task_status.get("message")) if status == "failed" else None,
-        "finishedAt": iso_now(),
+        "finishedAt": iso_now() if status in {"completed", "failed", "cancelled", "rejected"} else None,
     }
     yield from state.ensure_snapshot()
     state.latest_a2a_activity, delta = state.add_activity("a2a_task", "远端任务", values)
@@ -216,7 +231,7 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
     yield delta
     # 每个收到的 A2A 状态条目单独新增，并立即标记为 completed。
     yield state.update_activity(state.latest_a2a_activity, {
-        "status": "completed", "finishedAt": values["finishedAt"],
+        "status": values["status"], "finishedAt": values["finishedAt"],
         "output": values["output"], "error": values["error"],
         "correlation": values["correlation"],
     })
@@ -268,9 +283,13 @@ class StepStartedHandler:
             activity_type, title = _STEP_ACTIVITY_TYPES[step_name]
             extra = None
             if step_name == nodes.APPROVE_POD_HANDOFF:
+                request_id = tool_approval_request_id(
+                    state.content["run"]["threadId"], f"handoff:{state.content['run']['runId']}"
+                )
                 extra = {
                     "tool": {"name": "analyze_pod_issue", "server": "a2a-agent"},
-                    "correlation": {"toolCallId": f"handoff:{state.content['run']['runId']}"},
+                    "correlation": {"toolCallId": request_id},
+                    "request_id": request_id,
                 }
             state.step_activity, delta = state.add_activity(activity_type, title, extra)
             yield delta
@@ -435,14 +454,23 @@ class ToolCallResultHandler:
         item = state.active_by_tool_call.pop(event.tool_call_id, None)
         if item:
             result = getattr(event, "result", None)
+            failed = getattr(result, "status", None) == "error"
+            failed = failed or bool((getattr(event, "metadata", None) or {}).get("isError"))
+            if isinstance(result, str):
+                failed = result.startswith("Tool call failed (")
+            if isinstance(result, dict):
+                failed = failed or bool(result.get("isError", result.get("is_error", False)))
+                if failed:
+                    result = result.get("content", result)
             try:
                 normalized = json.loads(json.dumps(result, ensure_ascii=False, default=str))
             except (TypeError, ValueError):
                 normalized = {"summary": str(result)[:2000]}
             yield state.update_activity(item, {
-                "status": "completed",
+                "status": "failed" if failed else "completed",
                 "finishedAt": iso_now(),
                 "output": normalized,
+                "error": str(result)[:1000] if failed else None,
             })
         yield event
 
@@ -468,7 +496,7 @@ def _mark_approval_activities(outcome: Any, state: ActivityState) -> Iterator[Ba
     """
     thread_id = state.content["run"]["threadId"]
     by_request_id = {
-        tool_approval_request_id(thread_id, call_id): item
+        item.get("request_id", tool_approval_request_id(thread_id, call_id)): item
         for call_id, item in state.active_by_tool_call.items()
     }
     for interrupt in outcome.interrupts:
@@ -484,6 +512,7 @@ def _mark_approval_activities(outcome: Any, state: ActivityState) -> Iterator[Ba
         ):
             item = state.step_activity
             yield state.update_activity(item, {
+                "type": "tool_execution",
                 "correlation": {"toolCallId": request_id},
                 "request_id": request_id,
             })
@@ -497,6 +526,15 @@ def _mark_approval_activities(outcome: Any, state: ActivityState) -> Iterator[Ba
             })
             by_request_id[request_id] = item
             yield delta
+        elif item.get("type") == "tool_execution":
+            # 审批请求中记录的 ID 是权威值，确保活动满足 UUID 约束。
+            yield state.update_activity(item, {
+                "correlation": {"toolCallId": request_id},
+                "request_id": request_id,
+            })
+        elif item.get("type") == "a2a_tool_execution":
+            # A2A 扩展工具由远端执行，不属于本地 MTAP 审批请求。
+            continue
         yield state.update_activity(item, {
             "status": "awaiting_approval",
             "finishedAt": None,
@@ -526,10 +564,11 @@ def _finish_run(
             "error": error,
         })
 
-    terminal = "cancelled" if status == "completed" else status
+    terminal = "completed" if status == "completed" else status
     if state.step_activity is not None:
+        step_status = "awaiting_approval" if interrupted and state.step_activity.get("type") == "tool_execution" else terminal
         yield state.update_activity(state.step_activity, {
-            "status": terminal,
+            "status": step_status,
             "finishedAt": None if interrupted else iso_now(),
             "output": state.step_output(),
         })

@@ -245,7 +245,7 @@ $defs:
         $ref: '#/$defs/a2aTaskStatus'
       update:
         description: 触发本次进度事件的 A2A 响应，可为任务快照、状态更新或产物更新。
-        oneOf:
+        anyOf:
           - $ref: '#/$defs/a2aTaskEvent'
           - $ref: '#/$defs/a2aStatusUpdateEvent'
           - $ref: '#/$defs/a2aArtifactUpdateEvent'
