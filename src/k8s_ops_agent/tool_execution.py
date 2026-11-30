@@ -6,6 +6,7 @@ import json
 import time
 from typing import Any
 
+import jsonschema
 from langchain_core.callbacks.manager import AsyncCallbackManager
 from langchain_core.messages import ToolMessage
 from langchain_core.messages.tool import ToolCall
@@ -42,8 +43,12 @@ def _tool_result_messages(
     参数：
         output: MCP 工具返回结果。
         call_id: 对应的工具调用 ID。
+        is_error: 执行流程是否已判定工具调用失败。
     返回值：保留内容块和结构化结果的工具消息列表。
     """
+    if is_error and isinstance(output, ToolMessage):
+        return [output.model_copy(update={"status": "error"})]
+
     output_is_error = isinstance(output, dict) and output.get(
         "isError", output.get("is_error", False)
     )
@@ -105,7 +110,7 @@ async def _execute_mcp_tool(
         call: 模型生成的工具调用。
         config: 当前 LangGraph 运行配置。
         policy: 工具安全策略和服务元数据。
-    返回值：工具返回结果及本次保存的工作区文件元数据。
+    返回值：工具返回结果、本次保存的工作区文件元数据及是否执行失败。
     """
     name = call["name"]
     security = policy["security"]
@@ -113,6 +118,20 @@ async def _execute_mcp_tool(
     default_action = security.get("defaultAction", "require_approval")
     if approval_mode == "conditional" and default_action == "deny":
         return f"Tool {name!r} was denied by its MCP security policy.", [], False
+
+    # MCP 适配器使用字典 schema，LangChain 不会自动校验此类参数。
+    schema = tool.args_schema
+    if isinstance(schema, dict):
+        try:
+            jsonschema.validators.validator_for(schema)(schema).validate(call["args"])
+        except jsonschema.ValidationError as exc:
+            message = ToolMessage(
+                content=f"MCP 工具 {name} 参数校验失败（{exc.json_path}）：{exc.message}",
+                tool_call_id=call["id"],
+                status="error",
+            )
+            await _emit_failed_tool_result(tool, call, config, message)
+            return message, [], True
 
     thread_id = config.get("configurable", {}).get("thread_id", "")
     requires_approval = approval_mode == "required" or (
@@ -144,13 +163,19 @@ async def _execute_mcp_tool(
             is_error = isinstance(output, dict) and output.get(
                 "isError", output.get("is_error", False)
             )
+            if isinstance(output, ToolMessage):
+                is_error = output.status == "error"
+                if server_name == "operator-agent-service" and isinstance(output.artifact, dict):
+                    structured = output.artifact.get("structured_content")
+                    if isinstance(structured, dict) and structured.get("errorMessage"):
+                        is_error = True
             output, new_files = save_embedded_text_resources(
                 output,
                 thread_id=str(thread_id),
                 server_name=server_name,
                 tool_name=name,
             )
-            update_observation(observation, output={"status": "success"})
+            update_observation(observation, output={"status": "error" if is_error else "success"})
         logger.info(
             "MCP tool request completed",
             extra={
