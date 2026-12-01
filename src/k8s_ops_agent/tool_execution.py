@@ -16,7 +16,7 @@ from langchain_core.tools import BaseTool
 from k8s_ops_agent.approve.mcp_tool import request_tool_approval
 from k8s_ops_agent.http_logging import payload_log_fields, response_log_fields
 from k8s_ops_agent.mcp_registry import get_tool_policy
-from k8s_ops_agent.observability import logger, operation_observation, update_observation
+from k8s_ops_agent.observability import logger
 from k8s_ops_agent.read_tool import read_file
 from k8s_ops_agent.search_tool import search_file_content
 from k8s_ops_agent.workspace_resources import save_embedded_text_resources
@@ -152,30 +152,26 @@ async def _execute_mcp_tool(
     request_body_fields = payload_log_fields(call.get("args", {}))
     response_body_fields: dict[str, Any] = {}
     try:
-        async with operation_observation(
-            "mcp.tool", {"mcp_server": server_name, "tool": name}
-        ) as observation:
-            output = await tool.ainvoke(
-                {"type": "tool_call", **call},
-                config=config,
-            )
-            response_body_fields = response_log_fields(output)
-            is_error = isinstance(output, dict) and output.get(
-                "isError", output.get("is_error", False)
-            )
-            if isinstance(output, ToolMessage):
-                is_error = output.status == "error"
-                if server_name == "operator-agent-service" and isinstance(output.artifact, dict):
-                    structured = output.artifact.get("structured_content")
-                    if isinstance(structured, dict) and structured.get("errorMessage"):
-                        is_error = True
-            output, new_files = save_embedded_text_resources(
-                output,
-                thread_id=str(thread_id),
-                server_name=server_name,
-                tool_name=name,
-            )
-            update_observation(observation, output={"status": "error" if is_error else "success"})
+        output = await tool.ainvoke(
+            {"type": "tool_call", **call},
+            config=config,
+        )
+        response_body_fields = response_log_fields(output)
+        is_error = isinstance(output, dict) and output.get(
+            "isError", output.get("is_error", False)
+        )
+        if isinstance(output, ToolMessage):
+            is_error = output.status == "error"
+            if server_name == "operator-agent-service" and isinstance(output.artifact, dict):
+                structured = output.artifact.get("structured_content")
+                if isinstance(structured, dict) and structured.get("errorMessage"):
+                    is_error = True
+        output, new_files = save_embedded_text_resources(
+            output,
+            thread_id=str(thread_id),
+            server_name=server_name,
+            tool_name=name,
+        )
         logger.info(
             "MCP tool request completed",
             extra={

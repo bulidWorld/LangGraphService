@@ -343,11 +343,55 @@ class ContextCompressor:
                 },
             )
             raise
-        if not isinstance(response.content, str) or not response.content.strip():
+        summary_text = self._extract_text_content(response.content)
+        if not summary_text:
+            content_types = (
+                [
+                    str(block.get("type", "unknown"))
+                    for block in response.content
+                    if isinstance(block, dict)
+                ]
+                if isinstance(response.content, list)
+                else [type(response.content).__name__]
+            )
+            logger.error(
+                "Context summary response contained no text",
+                extra={
+                    "log_type": "exception",
+                    "model": self.model_name,
+                    "finish_reason": (response.response_metadata or {}).get(
+                        "finish_reason"
+                    ),
+                    "content_types": content_types,
+                },
+            )
             raise ContextBudgetExceededError(
                 "context_summary_failed: summary model returned empty content"
             )
-        return response.content.strip()
+        return summary_text
+
+    def _extract_text_content(self, content: Any) -> str:
+        """从 LangChain 消息正文中提取文本块。
+
+        参数：
+            self: 当前压缩器。
+            content: 字符串正文或多模态内容块列表。
+        返回值：拼接并去除首尾空白后的文本；没有文本时返回空字符串。
+        """
+        if isinstance(content, str):
+            return content.strip()
+        if not isinstance(content, list):
+            return ""
+
+        text_parts = [
+            block["text"].strip()
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type") in {"text", "output_text"}
+            and isinstance(block.get("text"), str)
+            and block["text"].strip()
+        ]
+        return "\n".join(text_parts)
 
     def _serialize_groups(self, groups: Sequence[_MessageGroup]) -> str:
         """将完整历史消息组转换为摘要模型输入文本。

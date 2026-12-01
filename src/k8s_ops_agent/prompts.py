@@ -138,12 +138,12 @@ def build_workspace_files_prompt(files: Sequence[Mapping[str, str]]) -> str:
     """生成供模型读取的会话文件引用提示词。
 
     参数：
-        files: 包含路径、工具、来源 URI 和 MIME 类型的资源记录。
+        files: 包含工作区路径、工具、本地文件名和 MIME 类型的资源记录。
     返回值：包含全部文件引用的提示词。
     """
     references = "\n".join(
         f"- 文件：{item['path']}；工具：{item['server_name']}/{item['tool_name']}；"
-        f"来源：{item['uri']}；MIME：{item['mime_type']}"
+        f"本地文件名：{item['uri']}；MIME：{item['mime_type']}"
         for item in files
     )
     return WORKSPACE_FILES_PROMPT.format(references=references)

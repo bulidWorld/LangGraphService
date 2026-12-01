@@ -23,9 +23,8 @@ from k8s_ops_agent.approve.pod_handoff import request_pod_handoff_approval
 from k8s_ops_agent.context_compression import build_context_compression_node
 from k8s_ops_agent.mcp_registry import get_operational_tool_map, get_tool_policy
 from k8s_ops_agent.observability import (
+    build_opik_graph,
     logger,
-    operation_observation,
-    update_observation,
 )
 from k8s_ops_agent.prompts import (
     A2A_CODING_PROMPT,
@@ -85,11 +84,7 @@ async def assistant_node(
     messages = state["context_messages"]
     started = time.perf_counter()
     try:
-        async with operation_observation(
-            "openai.chat", {"model": os.getenv("OPENAI_MODEL", "gpt-4o-mini")}
-        ) as observation:
-            response = await model.ainvoke(messages)
-            update_observation(observation, output={"status": "success"})
+        response = await model.ainvoke(messages)
         logger.info(
             "Model request completed",
             extra={
@@ -394,4 +389,4 @@ def build_graph(*, checkpointer: Any = None):
     builder.add_edge(nodes.FINALIZE, nodes.END)
     builder.add_conditional_edges(nodes.A2A, route_after_a2a, [nodes.A2A_FALLBACK, nodes.END])
     builder.add_edge(nodes.A2A_FALLBACK, nodes.END)
-    return builder.compile(checkpointer=checkpointer)
+    return build_opik_graph(builder.compile(checkpointer=checkpointer))

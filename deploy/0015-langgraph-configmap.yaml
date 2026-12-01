@@ -8,6 +8,10 @@ data:
   HTTP_LOG_PAYLOAD_ENABLED: "true"
   OPENAI_MODEL: gpt-6-luna
   OPENAI_BASE_URL: http://192.168.100.133:8787/v1
+  OPIK_ENABLED: "true"
+  OPIK_URL_OVERRIDE: "http://opik-backend.opik.svc.cluster.local:8080"
+  OPIK_PROJECT_NAME: "Operator-Agent"
+  OPIK_WORKSPACE: "default"
   DB_HOST: pg-ha-rw.database.svc.cluster.local
   DB_PORT: "5432"
   DB_NAME: langgraphservice-db

@@ -1,4 +1,4 @@
-"""记录请求访问日志并维护 Langfuse trace 上下文的 ASGI 中间件。"""
+"""记录请求访问日志并维护日志 trace ID 的 ASGI 中间件。"""
 
 from __future__ import annotations
 
@@ -10,8 +10,7 @@ from urllib.parse import parse_qsl
 from k8s_ops_agent.observability import (
     logger,
     new_trace_id,
-    request_observation,
-    update_observation,
+    request_trace_context,
 )
 
 _TRUNCATION_MARKER = "................................................................................."
@@ -161,11 +160,10 @@ class AccessLogMiddleware:
             await send(message)
 
         try:
-            async with request_observation(method, path, trace_id) as observation:
+            async with request_trace_context(trace_id):
                 await self.app(
                     scope, receive_with_body if log_payload else receive, send_with_status
                 )
-                update_observation(observation, output={"status": status})
         except Exception:
             logger.exception(
                 "Unhandled request exception",

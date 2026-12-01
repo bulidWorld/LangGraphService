@@ -8,7 +8,6 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 
 from k8s_ops_agent.approval import request_mcp_tool_approval
-from k8s_ops_agent.observability import operation_observation
 
 
 def tool_approval_request_id(thread_id: str, tool_call_id: str) -> str:
@@ -36,16 +35,13 @@ async def request_tool_approval(
     request_id = tool_approval_request_id(thread_id, call["id"])
     server_name = policy["mcp_server"]
     tool_name = call["name"]
-    async with operation_observation(
-        "approval.request", {"mcp_server": server_name, "tool": tool_name}
-    ):
-        return await request_mcp_tool_approval(
-            request_id=request_id,
-            thread_id=thread_id,
-            run_id=str(run_id) if run_id else None,
-            server_name=server_name,
-            tool_name=tool_name,
-            tool_arguments=call.get("args", {}),
-            presentation=policy["presentation"],
-            execution=policy["execution"],
-        )
+    return await request_mcp_tool_approval(
+        request_id=request_id,
+        thread_id=thread_id,
+        run_id=str(run_id) if run_id else None,
+        server_name=server_name,
+        tool_name=tool_name,
+        tool_arguments=call.get("args", {}),
+        presentation=policy["presentation"],
+        execution=policy["execution"],
+    )
