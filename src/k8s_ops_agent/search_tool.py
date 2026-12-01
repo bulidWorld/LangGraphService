@@ -9,7 +9,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import InjectedToolArg, tool
 from rapidfuzz import fuzz, process
 
-from k8s_ops_agent.read_tool import _workspace_path
+from k8s_ops_agent.workspace_resources import workspace_path
 
 
 @tool
@@ -40,7 +40,7 @@ def search_file_content(
     if not 1 <= max_results <= 100:
         return "搜索失败：max_results 必须在 1 到 100 之间。"
 
-    workspace = _workspace_path(thread_id).resolve()
+    workspace = workspace_path(thread_id).resolve()
     requested = Path(path)
     if requested.is_absolute():
         return "搜索失败：path 只能是 workspace 内的相对路径。"

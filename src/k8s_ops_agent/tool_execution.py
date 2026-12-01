@@ -17,7 +17,6 @@ from k8s_ops_agent.approve.mcp_tool import request_tool_approval
 from k8s_ops_agent.http_logging import payload_log_fields, response_log_fields
 from k8s_ops_agent.mcp_registry import get_tool_policy
 from k8s_ops_agent.observability import logger
-from k8s_ops_agent.read_tool import read_file
 from k8s_ops_agent.search_tool import search_file_content
 from k8s_ops_agent.workspace_resources import save_embedded_text_resources
 
@@ -222,7 +221,7 @@ async def run_tool_call(
     if tool is None:
         output = f"Tool {name!r} is not registered."
         return [ToolMessage(content=output, tool_call_id=call["id"])], []
-    if name in {read_file.name, search_file_content.name}:
+    if name == search_file_content.name:
         output = await tool.ainvoke({"type": "tool_call", **call}, config=config)
         return _tool_result_messages(output, call["id"]), []
 

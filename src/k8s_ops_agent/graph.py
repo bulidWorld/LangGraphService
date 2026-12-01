@@ -31,7 +31,6 @@ from k8s_ops_agent.prompts import (
     FINAL_DIAGNOSIS_PROMPT,
     prepare_prompt_messages,
 )
-from k8s_ops_agent.read_tool import read_file
 from k8s_ops_agent.search_tool import search_file_content
 from k8s_ops_agent.tool_execution import run_tool_call
 from k8s_ops_agent.turn_routing import TurnRoutingState, route_turn
@@ -77,7 +76,6 @@ async def assistant_node(
     # 每轮模型调用时发现 MCP 工具，确保使用当前配置的服务；串行调用工具以保持
     # 排查证据的先后顺序。
     tools = list((await get_operational_tool_map()).values()) + [
-        read_file,
         search_file_content,
     ]
     model = _model().bind_tools(tools, parallel_tool_calls=False)
@@ -129,7 +127,6 @@ async def tools_node(
         return {"messages": []}
 
     tool_map = await get_operational_tool_map()
-    tool_map[read_file.name] = read_file
     tool_map[search_file_content.name] = search_file_content
     results: list[ToolMessage] = []
     workspace_files = list(state.get("workspace_files", []))
@@ -190,7 +187,6 @@ async def assess_pod(state: AgentState, config: RunnableConfig) -> dict[str, Any
             mode = security["approvalMode"]
             if mode == "none" or (mode == "conditional" and security.get("defaultAction") == "allow"):
                 tool_map[tool.name] = tool
-        tool_map[read_file.name] = read_file
         tool_map[search_file_content.name] = search_file_content
         return list(tool_map.values())
 
