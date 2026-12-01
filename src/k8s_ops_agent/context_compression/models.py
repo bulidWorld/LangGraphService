@@ -15,6 +15,7 @@ class CompressionConfig:
     enabled: bool
     context_window_tokens: int
     keep_recent_messages: int
+    keep_first_messages: int = 6
     fallback_turn_threshold: int = 200
 
 

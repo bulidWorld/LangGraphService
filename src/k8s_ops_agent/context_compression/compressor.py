@@ -67,14 +67,19 @@ class ContextCompressor:
             "1", "true", "yes", "on"
         }
         context_window_tokens = int(os.getenv("CONTEXT_WINDOW_TOKENS", "128000"))
-        keep_recent_messages = int(os.getenv("CONTEXT_KEEP_RECENT_MESSAGES", "12"))
+        keep_first_messages = int(os.getenv("CONTEXT_KEEP_FIRST_MESSAGES", "6"))
+        keep_recent_messages = int(os.getenv("CONTEXT_KEEP_RECENT_MESSAGES", "6"))
         fallback_turn_threshold = int(
             os.getenv("CONTEXT_COMPRESSION_FALLBACK_TURNS", "200")
         )
         if context_window_tokens < 1024:
             raise ValueError("CONTEXT_WINDOW_TOKENS must be at least 1024")
-        if keep_recent_messages < 1:
-            raise ValueError("CONTEXT_KEEP_RECENT_MESSAGES must be at least 1")
+        if keep_first_messages < 0:
+            raise ValueError("CONTEXT_KEEP_FIRST_MESSAGES must not be negative")
+        if keep_recent_messages < 0:
+            raise ValueError("CONTEXT_KEEP_RECENT_MESSAGES must not be negative")
+        if keep_first_messages + keep_recent_messages < 1:
+            raise ValueError("At least one message must be preserved")
         if fallback_turn_threshold < 1:
             raise ValueError("CONTEXT_COMPRESSION_FALLBACK_TURNS must be at least 1")
         return cls(
@@ -82,6 +87,7 @@ class ContextCompressor:
                 enabled=enabled,
                 context_window_tokens=context_window_tokens,
                 keep_recent_messages=keep_recent_messages,
+                keep_first_messages=keep_first_messages,
                 fallback_turn_threshold=fallback_turn_threshold,
             )
         )
@@ -146,21 +152,81 @@ class ContextCompressor:
             )
 
         system_messages, groups = self._group_messages(original)
-        eligible_count = 0
-        for group in groups:
-            if not group.complete or not group.summarizable:
-                break
-            eligible_count += 1
-        if eligible_count == 0:
-            raise ContextBudgetExceededError(
-                "context_budget_exceeded: no complete historical messages can be summarized"
+        message_count = sum(len(group.messages) for group in groups)
+        minimum_message_count = (
+            self.config.keep_first_messages + self.config.keep_recent_messages
+        )
+        if message_count < minimum_message_count:
+            logger.info(
+                "Context compression skipped because message count is below the minimum",
+                extra={
+                    "log_type": "business",
+                    "warning_code": "below_minimum_message_count",
+                    "message_count": message_count,
+                    "minimum_message_count": minimum_message_count,
+                },
+            )
+            return CompressionResult(
+                messages=original,
+                compressed=False,
+                input_tokens_before=before,
+                input_tokens_after=None,
+                input_token_budget=threshold,
+                summarized_message_count=0,
+                summary_model=None,
+                warning_code="below_minimum_message_count",
             )
 
-        keep_count = min(self.config.keep_recent_messages, len(groups))
-        first_summarize_count = min(eligible_count, max(0, len(groups) - keep_count))
-        summarize_count = first_summarize_count or eligible_count
-        summarized_groups = groups[:summarize_count]
-        remaining_groups = groups[summarize_count:]
+        latest_user_group = max(
+            (
+                group_index
+                for group_index, group in enumerate(groups)
+                if any(isinstance(item, HumanMessage) for item in group.messages)
+            ),
+            default=-1,
+        )
+        # 按实际非系统消息位置确定头尾保护区间，工具调用组只要触及区间就整体保留。
+        first_boundary = self.config.keep_first_messages
+        recent_boundary = max(0, message_count - self.config.keep_recent_messages)
+        group_ranges: list[tuple[int, int]] = []
+        message_offset = 0
+        for group in groups:
+            group_end = message_offset + len(group.messages)
+            group_ranges.append((message_offset, group_end))
+            message_offset = group_end
+        summarized_groups = [
+            group
+            for group_index, group in enumerate(groups)
+            if group_index != latest_user_group
+            and group_ranges[group_index][0] >= first_boundary
+            and group_ranges[group_index][1] <= recent_boundary
+            and group.complete
+            and group.summarizable
+        ]
+        summarized_group_ids = {id(group) for group in summarized_groups}
+        remaining_groups = [
+            group for group in groups if id(group) not in summarized_group_ids
+        ]
+        if not summarized_groups:
+            logger.warning(
+                "Context compression skipped because no complete message groups are eligible",
+                extra={
+                    "log_type": "business",
+                    "warning_code": "no_summarizable_groups",
+                    "message_group_count": len(groups),
+                    "preserved_recent_message_count": self.config.keep_recent_messages,
+                },
+            )
+            return CompressionResult(
+                messages=original,
+                compressed=False,
+                input_tokens_before=before,
+                input_tokens_after=None,
+                input_token_budget=threshold,
+                summarized_message_count=0,
+                summary_model=None,
+                warning_code="no_summarizable_groups",
+            )
         summary_text = await self._summarize(summarized_groups)
         summary_message = SystemMessage(
             content=CONVERSATION_SUMMARY_TEMPLATE.format(summary=summary_text)
@@ -256,7 +322,7 @@ class ContextCompressor:
             )
             index += 1
 
-        # 当前用户请求以及它之后的内容始终保留，不进入历史摘要区。
+        # 当前用户请求始终保留；请求之后较早且已完成的工具交互可进入摘要区。
         latest_user_group = max(
             (
                 group_index
@@ -270,7 +336,7 @@ class ContextCompressor:
                 _MessageGroup(
                     messages=group.messages,
                     complete=group.complete,
-                    summarizable=group.summarizable and group_index < latest_user_group,
+                    summarizable=group.summarizable and group_index != latest_user_group,
                 )
                 for group_index, group in enumerate(groups)
             ]
@@ -285,7 +351,13 @@ class ContextCompressor:
         返回值：消息正文和工具参数均为文本结构时返回 true。
         """
         if not isinstance(message.content, str):
-            return False
+            # Responses API 会将 reasoning 摘要和函数调用元数据放在内容块中；
+            # 仅接纳可读文本块，避免把密文或非文本负载送入摘要模型。
+            if not isinstance(message.content, list) or any(
+                not self._is_summarizable_content_block(block)
+                for block in message.content
+            ):
+                return False
         if isinstance(message, AIMessage):
             for call in message.tool_calls:
                 try:
@@ -406,7 +478,7 @@ class ContextCompressor:
             for message in group.messages:
                 entry: dict[str, Any] = {
                     "role": message.type,
-                    "content": message.content,
+                    "content": self._message_text(message.content),
                 }
                 if isinstance(message, AIMessage) and message.tool_calls:
                     entry["tool_calls"] = message.tool_calls
@@ -415,3 +487,56 @@ class ContextCompressor:
                     entry["tool_name"] = message.name
                 transcript.append(entry)
         return json.dumps(transcript, ensure_ascii=False, default=str)
+
+    def _message_text(self, content: Any) -> str:
+        """提取消息中的可读文本，过滤 Responses API 的非文本内容块。
+
+        参数：
+            self: 当前压缩器。
+            content: LangChain 消息正文。
+        返回值：可用于摘要输入的纯文本。
+        """
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") in {"text", "output_text", "summary_text"}:
+                    parts.append(block["text"])
+                elif block.get("type") == "reasoning":
+                    parts.extend(
+                        item["text"]
+                        for item in block.get("summary", [])
+                        if isinstance(item, dict) and isinstance(item.get("text"), str)
+                    )
+            return "\n".join(parts)
+        return ""
+
+    def _is_summarizable_content_block(self, block: Any) -> bool:
+        """校验 Responses API 内容块只含可摘要文本或函数调用元数据。
+
+        参数：
+            self: 当前压缩器。
+            block: 消息正文中的一个内容块。
+        返回值：内容块安全且可被摘要序列化时返回 true。
+        """
+        if not isinstance(block, dict):
+            return False
+        block_type = block.get("type")
+        if block_type in {"text", "output_text", "summary_text"}:
+            return isinstance(block.get("text"), str)
+        if block_type == "reasoning":
+            summary = block.get("summary", [])
+            return isinstance(summary, list) and all(
+                isinstance(item, dict) and isinstance(item.get("text"), str)
+                for item in summary
+            )
+        if block_type == "function_call":
+            try:
+                json.dumps(block.get("arguments", {}), ensure_ascii=False)
+            except (TypeError, ValueError):
+                return False
+            return True
+        return False

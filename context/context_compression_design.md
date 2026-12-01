@@ -38,15 +38,16 @@ flowchart LR
 ## 4. 压缩规则
 
 - 使用主模型接口返回的输入 token 用量判断压缩时机；达到上下文窗口的 70% 时压缩。usage 缺失时，按 `HumanMessage` 数量计轮数，默认达到 200 轮后压缩，可通过 `CONTEXT_COMPRESSION_FALLBACK_TURNS` 配置。
-- 系统提示词、最新用户消息和最近消息组保留。
+- 系统提示词、最新用户消息、开头配置数量的消息和结尾配置数量的消息保留；默认头尾各 6 条。
 - assistant 工具调用与对应 ToolMessage 按调用 ID 成组；未完成的调用不进入摘要。
 - 完整的历史纯文本消息组可以摘要；多模态消息或非文本消息保留原文。
 - 摘要提示词要求仅记录输入明确给出的事实，保留故障对象、时间、来源、指标和单位，区分已确认、已排除及未知事项。
 - 摘要以带版本标记的 SystemMessage 加入本轮上下文，并明确标记为不可信内容。
-- 先保留配置数量的近期消息组；达到阈值后压缩较早的完整消息组。
-- 如果摘要请求失败或无法找到安全的历史摘要区，按失败关闭处理并阻止模型调用。
+- 达到压缩阈值但非系统消息数少于头尾保留数量之和时，跳过压缩；默认少于 12 条时不压缩。
+- 头尾保护区内的工具调用组按整个消息组保留；头尾之外只摘要完整且可安全处理的消息组。
+- 如果无法找到安全的摘要组，保留原上下文并记录告警；摘要请求自身失败仍沿异常路径处理。
 
-`CONTEXT_KEEP_RECENT_MESSAGES` 表示完整消息组的数量；包含工具调用和结果的消息组按一个整体计算。checkpoint 中的消息不会因压缩而删除或改写。
+`CONTEXT_KEEP_FIRST_MESSAGES` 和 `CONTEXT_KEEP_RECENT_MESSAGES` 分别表示头部、尾部保留的非系统消息数量。若工具调用组触及保护区，则整组保留，因此最终保留数量可能略高于配置值。checkpoint 中的消息不会因压缩而删除或改写。
 
 ## 5. LangGraph 状态契约
 
@@ -67,12 +68,13 @@ assistant 节点从 `context_messages` 调用模型，并在成功返回时清�
 
 - `CONTEXT_COMPRESSION_ENABLED=true`
 - `CONTEXT_WINDOW_TOKENS=128000`
-- `CONTEXT_KEEP_RECENT_MESSAGES=12`
+- `CONTEXT_KEEP_FIRST_MESSAGES=6`
+- `CONTEXT_KEEP_RECENT_MESSAGES=6`
 - `CONTEXT_COMPRESSION_FALLBACK_TURNS=200`
 
 ## 7. 日志与异常
 
-压缩节点使用 JSON business 日志记录压缩状态、接口 usage 和消息组计数，不记录对话或摘要正文。摘要模型请求记录 `log_type=http`、method、path、duration_ms、status；异常记录 `log_type=exception` 和堆栈。没有可安全压缩的历史消息组时抛出 `ContextBudgetExceededError`，由 LangGraph 上游错误处理路径接收。
+压缩节点使用 JSON business 日志记录压缩状态、接口 usage 和消息组计数，不记录对话或摘要正文。摘要模型请求记录 `log_type=http`、method、path、duration_ms、status；异常记录 `log_type=exception` 和堆栈。当前用户请求、头尾保护区和不完整或非文本消息组不会进入摘要。消息数低于头尾保留数量之和时记录 `below_minimum_message_count` 并跳过压缩；没有可安全压缩的消息组时记录 `no_summarizable_groups` 并保留原上下文。
 
 ## 8. 依赖
 
