@@ -15,7 +15,7 @@ from k8s_ops_agent.workspace_resources import workspace_path
 @tool
 def search_file_content(
     path: str,
-    query: str,
+    query: str | list[str],
     config: Annotated[RunnableConfig, InjectedToolArg],
     context_lines: int = 3,
     max_results: int = 20,
@@ -24,7 +24,7 @@ def search_file_content(
 
     参数：
         path: workspace 内文件的相对路径。
-        query: 要搜索的文本，匹配时忽略大小写。
+        query: 要搜索的文本或文本列表，匹配时忽略大小写。
         config: LangGraph 注入的运行配置，包含当前 thread_id。
         context_lines: 每个命中行前后包含的上下文行数，范围为 0 至 20。
         max_results: 最多返回的命中行数，范围为 1 至 100。
@@ -33,8 +33,11 @@ def search_file_content(
     thread_id = str(config.get("configurable", {}).get("thread_id", ""))
     if not thread_id:
         return "搜索失败：当前运行缺少会话标识。"
-    if not query.strip():
-        return "搜索失败：搜索内容不能为空。"
+    queries = [query] if isinstance(query, str) else query
+    if not isinstance(queries, list) or not queries:
+        return "搜索失败：query 必须是非空文本或非空文本列表。"
+    if any(not isinstance(item, str) or not item.strip() for item in queries):
+        return "搜索失败：每个 query 都必须是非空文本。"
     if not 0 <= context_lines <= 20:
         return "搜索失败：context_lines 必须在 0 到 20 之间。"
     if not 1 <= max_results <= 100:
@@ -57,18 +60,30 @@ def search_file_content(
     except (OSError, UnicodeDecodeError):
         return "搜索失败：文件无法作为 UTF-8 文本读取。"
 
-    matches = process.extract(
-        query.casefold(),
-        [line.casefold() for line in lines],
-        scorer=fuzz.WRatio,
-        processor=None,
-        score_cutoff=75,
-        limit=max_results,
-    )
-    if not matches:
-        return f"未找到与 {query!r} 相似度不低于 75% 的行。"
+    folded_lines = [line.casefold() for line in lines]
+    # 汇总各 query 的命中，行号作为键以避免重复展示同一行。
+    hit_queries: dict[int, list[str]] = {}
+    hit_scores: dict[int, int] = {}
+    for item in queries:
+        matches = process.extract(
+            item.casefold(),
+            folded_lines,
+            scorer=fuzz.WRatio,
+            processor=None,
+            score_cutoff=75,
+            limit=max_results,
+        )
+        for _, score, index in matches:
+            hit_queries.setdefault(index, []).append(item)
+            hit_scores[index] = max(hit_scores.get(index, 0), score)
+    if not hit_queries:
+        query_label = ", ".join(repr(item) for item in queries)
+        return f"未找到与 {query_label} 相似度不低于 75% 的行。"
 
-    hit_indexes = sorted({index for _, _, index in matches})
+    # 多个 query 的候选合并后仍遵循 max_results 总行数上限。
+    hit_indexes = sorted(
+        sorted(hit_queries, key=lambda index: (-hit_scores[index], index))[:max_results]
+    )
     ranges: list[list[int]] = []
     for index in hit_indexes:
         start = max(0, index - context_lines)
@@ -84,5 +99,6 @@ def search_file_content(
         output.append("---")
         for index in range(start, end + 1):
             marker = "匹配" if index in hit_set else "上下文"
-            output.append(f"{index + 1:>6} [{marker}] {lines[index]}")
+            query_label = f"（query：{', '.join(hit_queries[index])}）" if index in hit_set else ""
+            output.append(f"{index + 1:>6} [{marker}]{query_label} {lines[index]}")
     return "\n".join(output)

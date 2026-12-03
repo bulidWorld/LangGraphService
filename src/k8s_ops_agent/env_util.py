@@ -26,8 +26,8 @@ def get_service_name() -> str:
     return name.strip() if isinstance(name, str) and name.strip() else "k8s_ops_agent"
 
 
-def _workspace_path(thread_id: str) -> Path:
-    """根据会话标识计算受限的 workspace 路径。
+def workspace_path(thread_id: str) -> Path:
+    """根据会话标识计算 workspace 路径。
 
     参数：
         thread_id: 当前 LangGraph 会话标识。
