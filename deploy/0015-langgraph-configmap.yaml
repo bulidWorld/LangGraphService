@@ -6,6 +6,7 @@ metadata:
 data:
   APP_ENV: production
   HTTP_LOG_PAYLOAD_ENABLED: "true"
+  SEARCH_FILE_CONTENT_MAX_OUTPUT_CHARS: "8000"
   OPENAI_MODEL: gpt-6-luna
   OPENAI_BASE_URL: http://192.168.100.133:8787/v1
   OPIK_ENABLED: "true"

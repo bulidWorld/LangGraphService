@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -13,7 +15,28 @@ from rapidfuzz import fuzz, process
 from k8s_ops_agent.workspace_resources import workspace_path
 
 
-_MAX_OUTPUT_CHARS = 8000
+_DEFAULT_MAX_OUTPUT_CHARS = 8000
+_TRUNCATION_NOTICE_RESERVE = 128
+logger = logging.getLogger("k8s_ops_agent")
+
+
+def _configured_output_limit() -> int:
+    """读取搜索结果字符上限配置。
+
+    参数：无。
+    返回值：有效的搜索结果字符上限；配置缺失或无效时使用默认值。
+    """
+    raw_limit = os.getenv(
+        "SEARCH_FILE_CONTENT_MAX_OUTPUT_CHARS", str(_DEFAULT_MAX_OUTPUT_CHARS)
+    )
+    try:
+        return max(256, int(raw_limit))
+    except ValueError:
+        logger.warning(
+            "搜索结果字符上限配置无效，使用默认值。",
+            extra={"log_type": "business", "config_key": "SEARCH_FILE_CONTENT_MAX_OUTPUT_CHARS"},
+        )
+        return _DEFAULT_MAX_OUTPUT_CHARS
 
 
 def _expand_json_strings(value: object) -> object:
@@ -84,7 +107,7 @@ def search_file_content(
     query: str | list[str],
     config: Annotated[RunnableConfig, InjectedToolArg],
     context_lines: int = 3,
-    context_chars: int = 300,
+    context_chars: int = 100,
     max_results: int = 20,
 ) -> str:
     """在当前会话 workspace 的文本文件中搜索并返回行号及上下文。
@@ -94,7 +117,7 @@ def search_file_content(
         query: 要搜索的文本或文本列表，匹配时忽略大小写。
         config: LangGraph 注入的运行配置，包含当前 thread_id。
         context_lines: 每个命中行前后包含的上下文行数，范围为 0 至 20。
-        context_chars: 长行命中内容前后各返回的字符数，最小为 100，默认 300。
+        context_chars: 长行命中内容前后各返回的字符数，范围为 100 至 500，默认 100。
         max_results: 最多返回的命中行数，范围为 1 至 100。
     返回值：带行号的匹配结果和上下文；出错或无匹配时返回说明文本。
     """
@@ -108,8 +131,8 @@ def search_file_content(
         return "搜索失败：每个 query 都必须是非空文本。"
     if not 0 <= context_lines <= 20:
         return "搜索失败：context_lines 必须在 0 到 20 之间。"
-    if not isinstance(context_chars, int) or context_chars < 100:
-        return "搜索失败：context_chars 必须是大于或等于 100 的整数。"
+    if not isinstance(context_chars, int) or not 100 <= context_chars <= 500:
+        return "搜索失败：context_chars 必须是 100 到 500 之间的整数。"
     if not 1 <= max_results <= 100:
         return "搜索失败：max_results 必须在 1 到 100 之间。"
 
@@ -198,10 +221,13 @@ def search_file_content(
         output.append("检索视图：JSON 解析并展开后的逻辑文本（行号对应此视图）")
     output.append(f"命中行数：{len(hit_indexes)}（最多返回 {max_results} 行）")
     output_chars = sum(map(len, output)) + 1
+    max_output_chars = _configured_output_limit()
+    content_limit = max_output_chars - _TRUNCATION_NOTICE_RESERVE
     omitted_lines = 0
+    omitted_chars = 0
     for start, end in ranges:
         separator = "---"
-        if output_chars + len(separator) + 1 <= _MAX_OUTPUT_CHARS:
+        if output_chars + len(separator) + 1 <= content_limit:
             output.append(separator)
             output_chars += len(separator) + 1
         for index in range(start, end + 1):
@@ -218,11 +244,25 @@ def search_file_content(
                     lines[index], 0, min(len(lines[index]), 1), context_chars
                 )
             rendered_line = f"{index + 1:>6} [{marker}]{query_label} {content}"
-            if output_chars + len(rendered_line) + 1 > _MAX_OUTPUT_CHARS:
+            if output_chars + len(rendered_line) + 1 > content_limit:
                 omitted_lines += 1
+                omitted_chars += len(rendered_line) + 1
                 continue
             output.append(rendered_line)
             output_chars += len(rendered_line) + 1
     if omitted_lines:
-        output.append(f"结果超过 {_MAX_OUTPUT_CHARS} 字符上限，另有 {omitted_lines} 行未显示。")
+        logger.warning(
+            "文件搜索结果超过字符上限，部分行未返回。",
+            extra={
+                "log_type": "business",
+                "file_path": str(resolved),
+                "max_output_chars": max_output_chars,
+                "returned_chars": output_chars,
+                "omitted_lines": omitted_lines,
+                "omitted_chars": omitted_chars,
+            },
+        )
+        output.append(
+            f"结果超过 {max_output_chars} 字符上限，另有 {omitted_lines} 行未显示。"
+        )
     return "\n".join(output)

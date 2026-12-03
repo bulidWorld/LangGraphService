@@ -112,7 +112,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             enable_legacy_on_interrupt_event=False,
             emit_interrupt_outcome=True,
             # A2A 进度通过适配器的 RAW 回调入口进入下方的活动事件转换。
-            emit_raw_events=True,
+            emit_raw_events=False,
         )
         yield
     finally:
