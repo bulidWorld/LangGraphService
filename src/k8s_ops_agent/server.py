@@ -165,4 +165,3 @@ async def langgraph_agent_endpoint(
         media_type=encoder.get_content_type(),
     )
 
-app.include_router(router)

@@ -11,7 +11,7 @@ from ag_ui.encoder import EventEncoder
 from ag_ui_langgraph import LangGraphAgent
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg_pool import AsyncConnectionPool
@@ -99,7 +99,7 @@ app.add_middleware(
 @router.post("/auto-test-agent", name="auto_test_agent_endpoint")
 async def auto_test_agent_endpoint(
     input_data: RunAgentInput, request: Request
-) -> StreamingResponse | JSONResponse:
+) -> Response:
     """校验代码仓和 branch 后运行 A2A 子图并返回 AG-UI SSE。
 
     参数：
@@ -129,13 +129,3 @@ async def auto_test_agent_endpoint(
         event_generator(input_data, normalized_input, request_agent, encoder),
         media_type=encoder.get_content_type(),
     )
-
-
-app.add_api_route(
-    "/agent",
-    auto_test_agent_endpoint,
-    methods=["POST"],
-    name="auto_test_agent_compat_endpoint",
-    include_in_schema=False,
-)
-app.include_router(router)
