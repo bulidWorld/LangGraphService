@@ -11,7 +11,6 @@ from ag_ui.core.types import RunAgentInput
 from ag_ui.encoder import EventEncoder
 from ag_ui_langgraph import LangGraphAgent
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -21,7 +20,6 @@ from k8s_ops_agent.activity.events import event_generator
 from k8s_ops_agent.approval_store import configure_approval_store
 from k8s_ops_agent.db_config import database_conninfo
 from k8s_ops_agent.graph import build_graph
-from k8s_ops_agent.middleware import AccessLogMiddleware
 from k8s_ops_agent.resume_validation import validate_resume
 from graph_constants import K8S_OPS_AGENT
 
@@ -122,27 +120,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await _pool.close()
 
 router = APIRouter()
-
-app = FastAPI(
-    title="Kubernetes Ops AG-UI Agent",
-    version="0.1.0",
-    lifespan=lifespan,
-)
-app.add_middleware(AccessLogMiddleware)
-cors_origins = [
-    origin.strip()
-    for origin in os.getenv(
-        "CORS_ORIGINS", "http://localhost:3000,http://localhost:5173"
-    ).split(",")
-    if origin.strip()
-]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["*"],
-)
 
 
 @router.post("/agent", name="langgraph_agent_endpoint")
