@@ -10,7 +10,7 @@ from typing import AsyncGenerator
 from ag_ui.core.types import RunAgentInput
 from ag_ui.encoder import EventEncoder
 from ag_ui_langgraph import LangGraphAgent
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from langgraph.checkpoint.memory import MemorySaver
@@ -22,8 +22,8 @@ from k8s_ops_agent.approval_store import configure_approval_store
 from k8s_ops_agent.db_config import database_conninfo
 from k8s_ops_agent.graph import build_graph
 from k8s_ops_agent.middleware import AccessLogMiddleware
-from k8s_ops_agent.observability import logger
 from k8s_ops_agent.resume_validation import validate_resume
+from graph_constants import K8S_OPS_AGENT
 
 
 _uvicorn_access_logger = logging.getLogger("uvicorn.access")
@@ -101,8 +101,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         graph = build_graph(checkpointer=checkpointer)
         app.state.graph = graph
-        app.state.agent = LangGraphAgent(
-            name="k8s_ops_agent",
+        agent = LangGraphAgent(
+            name=K8S_OPS_AGENT,
             graph=graph,
             description="Kubernetes incident investigation agent",
             config={"recursion_limit": 100},
@@ -114,10 +114,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             # A2A 进度通过适配器的 RAW 回调入口进入下方的活动事件转换。
             emit_raw_events=False,
         )
+        app.state.agent = agent
+        app.state.k8s_ops_agent = agent
         yield
     finally:
         if _pool is not None and pool_open:
             await _pool.close()
+
+router = APIRouter()
 
 app = FastAPI(
     title="Kubernetes Ops AG-UI Agent",
@@ -141,7 +145,7 @@ app.add_middleware(
 )
 
 
-@app.post("/agent", name="langgraph_agent_endpoint")
+@router.post("/agent", name="langgraph_agent_endpoint")
 async def langgraph_agent_endpoint(
     input_data: RunAgentInput, request: Request
 ) -> StreamingResponse:
@@ -154,31 +158,11 @@ async def langgraph_agent_endpoint(
     """
     normalized_input = await validate_resume(input_data, request)
     encoder = EventEncoder(accept=request.headers.get("accept"))
-    request_agent = request.app.state.agent.clone()
+    request_agent = getattr(request.app.state, "k8s_ops_agent", request.app.state.agent).clone()
 
     return StreamingResponse(
         event_generator(input_data, normalized_input, request_agent, encoder),
         media_type=encoder.get_content_type(),
     )
 
-
-@app.get("/agent/health")
-def agent_health() -> dict[str, object]:
-    """返回 AG-UI agent 路由的健康状态。
-
-    参数：无。
-    返回值：服务状态和 agent 标识。
-    """
-    return {"status": "ok", "agent": {"name": "k8s_ops_agent"}}
-
-
-@app.get("/health")
-async def health(request: Request) -> dict[str, str]:
-    """返回服务健康状态。
-
-    参数：
-        request: 当前 HTTP 请求，用于读取应用级 agent 实例。
-    返回值：服务状态和 agent 标识。
-    """
-    logger.debug("Health check completed", extra={"log_type": "business"})
-    return {"status": "ok", "agent": request.app.state.agent.name}
+app.include_router(router)

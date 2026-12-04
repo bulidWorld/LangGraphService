@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import InjectedToolArg, tool
 from rapidfuzz import fuzz, process
 
+from graph_constants import K8S_OPS_AGENT
 from k8s_ops_agent.workspace_resources import workspace_path
 
 
@@ -266,3 +267,7 @@ def search_file_content(
             f"结果超过 {max_output_chars} 字符上限，另有 {omitted_lines} 行未显示。"
         )
     return "\n".join(output)
+
+
+# 自定义工具注解：该本地工具只注册到运维 graph。
+search_file_content.metadata = {"for_agent": [K8S_OPS_AGENT]}

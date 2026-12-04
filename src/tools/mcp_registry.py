@@ -20,6 +20,9 @@ from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from mcp.shared.exceptions import McpError
 
+from graph_constants import GRAPH_NAMES, K8S_OPS_AGENT
+from tools.search_tool import search_file_content
+
 MCP_CONFIG_PATH = Path(os.getenv("MCP_SERVERS_CONFIG_FILE", "/etc/langgraph-service/secrets/MCP_SERVERS_CONFIG"))
 MCP_TOOL_SCHEMA_PATH = Path(os.getenv("MCP_TOOL_SCHEMA_FILE", "/app/models/mtap-tool.schema.yaml"))
 APPROVAL_META_KEY = "com.zhiwenxia/approval"
@@ -29,6 +32,8 @@ _TOOLS_CACHE_TTL_SECONDS = 10 * 60
 _TOOLS_DISCOVERY_FAILURE_TTL_SECONDS = 15
 _tools_cache_lock = threading.Lock()
 _tools_cache: list[BaseTool] | None = None
+_tool_graphs: dict[str, tuple[str, ...]] = {}
+_LOCAL_TOOLS: tuple[BaseTool, ...] = (search_file_content,)
 _tools_cache_expires_at = 0.0
 _tools_refresh_future: Future[list[BaseTool]] | None = None
 
@@ -81,7 +86,14 @@ def _client() -> MultiServerMCPClient:
     返回值：已缓存的 MCP 多服务客户端。
     """
     config = load_mcp_config()
-    return MultiServerMCPClient(config)
+    return MultiServerMCPClient({
+        server_name: {
+            key: value
+            for key, value in server_config.items()
+            if key not in {"agent", "for_agent"}
+        }
+        for server_name, server_config in config.items()
+    })
 
 
 async def get_operational_tools() -> list[BaseTool]:
@@ -141,6 +153,64 @@ def _is_session_terminated(exc: BaseException) -> bool:
     return isinstance(exc, McpError) and exc.error.code == 32600 and exc.error.message == "Session terminated"
 
 
+def _tool_agent_scope(tool: BaseTool, default_scope: tuple[str, ...]) -> tuple[str, ...]:
+    """读取工具的 ``for_agent`` 注解并与服务级 graph 范围合并。
+
+    参数：
+        tool: MCP 服务或本地注册的 LangChain 工具。
+        default_scope: MCP 服务配置允许注册的 graph 范围。
+    返回值：工具最终允许注册的 graph 名称；注解使用 ``ALL`` 时不额外缩小范围。
+    异常：注解格式错误或包含未知 graph 名称时抛出 ValueError。
+    """
+    metadata = tool.metadata or {}
+    annotations = metadata.get("annotations")
+    annotated_agents = metadata.get("for_agent")
+    if annotated_agents is None and isinstance(annotations, dict):
+        annotated_agents = annotations.get("for_agent")
+    if annotated_agents is None:
+        return default_scope
+    if not isinstance(annotated_agents, list) or not annotated_agents or not all(
+        isinstance(item, str) for item in annotated_agents
+    ):
+        raise ValueError(f"工具 {tool.name!r} 的 for_agent 注解必须是非空字符串数组")
+    if "ALL" in annotated_agents:
+        return default_scope
+    unknown_agents = set(annotated_agents) - set(GRAPH_NAMES)
+    if unknown_agents:
+        raise ValueError(
+            f"工具 {tool.name!r} 的 for_agent 注解包含未知 graph：{sorted(unknown_agents)!r}"
+        )
+    return tuple(agent for agent in annotated_agents if agent in default_scope)
+
+
+def _configured_agent_scope(value: Any, server_name: str) -> tuple[str, ...]:
+    """解析 MCP 服务配置中的 graph 范围字段。
+
+    参数：
+        value: 服务配置中的 ``for_agent`` 字段。
+        server_name: MCP 服务名称，用于生成可定位的配置错误。
+    返回值：该服务允许注册的 graph 名称；缺省或包含 ``ALL`` 时返回所有 graph。
+    异常：值不是 graph 名称或字符串数组时抛出 ValueError。
+    """
+    if value is None:
+        return GRAPH_NAMES
+    agents = [value] if isinstance(value, str) else value
+    if not isinstance(agents, list) or not agents or not all(
+        isinstance(agent, str) for agent in agents
+    ):
+        raise ValueError(
+            f"MCP 服务 {server_name!r} 的 for_agent 必须是 graph 名称或非空字符串数组"
+        )
+    if "ALL" in agents:
+        return GRAPH_NAMES
+    unknown_agents = set(agents) - set(GRAPH_NAMES)
+    if unknown_agents:
+        raise ValueError(
+            f"MCP 服务 {server_name!r} 配置了未知 graph：{sorted(unknown_agents)!r}"
+        )
+    return tuple(agents)
+
+
 async def _discover_operational_tools() -> tuple[list[BaseTool], bool]:
     """逐个 MCP 服务发现工具并记录查询过程。
 
@@ -148,6 +218,9 @@ async def _discover_operational_tools() -> tuple[list[BaseTool], bool]:
     返回值：携带来源服务器名称的工具列表，以及是否有服务查询失败。
     """
     client = _client()
+    global _tool_graphs
+    config = load_mcp_config()
+    tool_graphs: dict[str, tuple[str, ...]] = {}
     tools: list[BaseTool] = []
     discovery_failed = False
     # 按服务逐个发现工具，避免适配器合并结果后丢失工具来源。
@@ -179,6 +252,10 @@ async def _discover_operational_tools() -> tuple[list[BaseTool], bool]:
         )
         for tool in server_tools:
             tool.metadata = {**(tool.metadata or {}), "mcp_server": server_name}
+            server_config = config.get(server_name, {})
+            agent_scope = server_config.get("for_agent", server_config.get("agent"))
+            default_scope = _configured_agent_scope(agent_scope, server_name)
+            tool_graphs[tool.name] = _tool_agent_scope(tool, default_scope)
             # 注册阶段就拒绝不符合 MTAP 的工具，避免策略错误直到模型调用时才暴露。
             try:
                 get_tool_policy(tool)
@@ -193,21 +270,37 @@ async def _discover_operational_tools() -> tuple[list[BaseTool], bool]:
                 )
                 continue
             tools.append(tool)
+    _tool_graphs = tool_graphs
     return tools, discovery_failed
 
 
-async def get_operational_tool_map() -> dict[str, BaseTool]:
-    """返回按名称索引的 MCP 工具，并拒绝名称冲突。
+async def get_operational_tool_map(agent: str = K8S_OPS_AGENT) -> dict[str, BaseTool]:
+    """返回指定 graph 可用的本地和 MCP 工具，并拒绝名称冲突。
 
-    参数：无。
-    返回值：工具名称到工具实例的映射。
+    参数：
+        agent: graph 名称；未指定时使用运维 graph。
+    返回值：工具名称到本地或 MCP 工具实例的映射。
     """
     tools = await get_operational_tools()
     result: dict[str, BaseTool] = {}
     for tool in tools:
+        if agent not in _tool_graphs.get(tool.name, GRAPH_NAMES):
+            continue
         # 图通过工具名称分发调用；名称冲突会导致调用落到不确定的服务，必须报错停止。
         if tool.name in result:
-            raise ValueError(f"Duplicate MCP tool name: {tool.name}")
+            raise ValueError(f"Duplicate tool name: {tool.name}")
+        result[tool.name] = tool
+    for tool in _LOCAL_TOOLS:
+        graphs = _tool_agent_scope(tool, GRAPH_NAMES)
+        if agent not in graphs:
+            continue
+        tool.metadata = {
+            **(tool.metadata or {}),
+            "local_tool": True,
+            "readOnlyHint": True,
+        }
+        if tool.name in result:
+            raise ValueError(f"Duplicate tool name: {tool.name}")
         result[tool.name] = tool
     return result
 

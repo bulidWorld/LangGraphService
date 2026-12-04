@@ -21,4 +21,4 @@ RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple/ .
 EXPOSE 9090
 
 ENTRYPOINT ["sh", "/app/entrypoint.sh"]
-CMD ["uvicorn", "k8s_ops_agent.server:app", "--host", "0.0.0.0", "--port", "9090"]
+CMD ["uvicorn", "--app-dir", "/app/src", "app:app", "--host", "0.0.0.0", "--port", "9090"]

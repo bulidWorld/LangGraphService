@@ -9,7 +9,7 @@ from typing import AsyncGenerator
 from ag_ui.core.types import RunAgentInput
 from ag_ui.encoder import EventEncoder
 from ag_ui_langgraph import LangGraphAgent
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from langgraph.checkpoint.memory import MemorySaver
@@ -17,10 +17,10 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg_pool import AsyncConnectionPool
 
 from auto_test_agent.graph import AutoTestRequestError, build_graph
+from graph_constants import AUTO_TEST_AGENT
 from k8s_ops_agent.activity.events import event_generator
 from k8s_ops_agent.db_config import database_conninfo
 from k8s_ops_agent.middleware import AccessLogMiddleware
-from k8s_ops_agent.observability import logger
 from k8s_ops_agent.resume_validation import validate_resume
 
 
@@ -61,19 +61,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         else:
             checkpointer = MemorySaver()
         graph = build_graph(checkpointer=checkpointer)
-        app.state.agent = LangGraphAgent(
-            name="auto_test_agent",
+        agent = LangGraphAgent(
+            name=AUTO_TEST_AGENT,
             graph=graph,
             description="Run automated tests for the user provided Git repository and branch",
             config={"recursion_limit": 100},
             enable_legacy_on_interrupt_event=False,
             emit_raw_events=True,
         )
+        app.state.agent = agent
+        app.state.auto_test_agent = agent
         yield
     finally:
         if _pool is not None and pool_open:
             await _pool.close()
 
+
+router = APIRouter()
 
 app = FastAPI(title="Auto Test A2A Agent", version="0.1.0", lifespan=lifespan)
 app.add_middleware(AccessLogMiddleware)
@@ -92,8 +96,7 @@ app.add_middleware(
 )
 
 
-@app.post("/auto-test-agent", name="auto_test_agent_endpoint")
-@app.post("/agent", name="auto_test_agent_compat_endpoint", include_in_schema=False)
+@router.post("/auto-test-agent", name="auto_test_agent_endpoint")
 async def auto_test_agent_endpoint(
     input_data: RunAgentInput, request: Request
 ) -> StreamingResponse | JSONResponse:
@@ -121,30 +124,18 @@ async def auto_test_agent_endpoint(
         return JSONResponse(status_code=400, content={"detail": str(error)})
 
     encoder = EventEncoder(accept=request.headers.get("accept"))
-    request_agent = request.app.state.agent.clone()
+    request_agent = getattr(request.app.state, "auto_test_agent", request.app.state.agent).clone()
     return StreamingResponse(
         event_generator(input_data, normalized_input, request_agent, encoder),
         media_type=encoder.get_content_type(),
     )
 
 
-@app.get("/agent/health")
-def agent_health() -> dict[str, object]:
-    """返回 AG-UI agent 路由的健康状态。
-
-    参数：无。
-    返回值：服务状态和 agent 标识。
-    """
-    return {"status": "ok", "agent": {"name": "auto_test_agent"}}
-
-
-@app.get("/health")
-async def health(request: Request) -> dict[str, str]:
-    """返回服务健康状态。
-
-    参数：
-        request: 当前 HTTP 请求，用于读取应用级 agent。
-    返回值：服务状态和 agent 标识。
-    """
-    logger.debug("Health check completed", extra={"log_type": "business"})
-    return {"status": "ok", "agent": request.app.state.agent.name}
+app.add_api_route(
+    "/agent",
+    auto_test_agent_endpoint,
+    methods=["POST"],
+    name="auto_test_agent_compat_endpoint",
+    include_in_schema=False,
+)
+app.include_router(router)

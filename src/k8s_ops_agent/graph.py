@@ -21,7 +21,7 @@ from k8s_ops_agent.a2a_client import build_a2a_task_graph
 from k8s_ops_agent.a2a_client.pod_parameters import extract_pod_parameters
 from k8s_ops_agent.approve.pod_handoff import request_pod_handoff_approval
 from k8s_ops_agent.context_compression import build_context_compression_node
-from k8s_ops_agent.mcp_registry import get_operational_tool_map, get_tool_policy
+from tools.mcp_registry import get_operational_tool_map, get_tool_policy
 from k8s_ops_agent.observability import (
     build_opik_graph,
     logger,
@@ -31,8 +31,8 @@ from k8s_ops_agent.prompts import (
     FINAL_DIAGNOSIS_PROMPT,
     prepare_prompt_messages,
 )
-from k8s_ops_agent.search_tool import search_file_content
-from k8s_ops_agent.tool_execution import run_tool_call
+from tools.tool_execution import run_tool_call
+from graph_constants import K8S_OPS_AGENT
 from k8s_ops_agent.turn_routing import TurnRoutingState, route_turn
 
 
@@ -75,9 +75,7 @@ async def assistant_node(
     """
     # 每轮模型调用时发现 MCP 工具，确保使用当前配置的服务；串行调用工具以保持
     # 排查证据的先后顺序。
-    tools = list((await get_operational_tool_map()).values()) + [
-        search_file_content,
-    ]
+    tools = list((await get_operational_tool_map(K8S_OPS_AGENT)).values())
     model = _model().bind_tools(tools, parallel_tool_calls=False)
     messages = state["context_messages"]
     started = time.perf_counter()
@@ -126,8 +124,7 @@ async def tools_node(
     if not isinstance(last_message, AIMessage):
         return {"messages": []}
 
-    tool_map = await get_operational_tool_map()
-    tool_map[search_file_content.name] = search_file_content
+    tool_map = await get_operational_tool_map(K8S_OPS_AGENT)
     results: list[ToolMessage] = []
     workspace_files = list(state.get("workspace_files", []))
     for call in last_message.tool_calls:
@@ -180,14 +177,16 @@ async def assess_pod(state: AgentState, config: RunnableConfig) -> dict[str, Any
         参数：无。
         返回值：本次 Pod 补查可用的工具列表。
         """
-        for tool in (await get_operational_tool_map()).values():
+        for tool in (await get_operational_tool_map(K8S_OPS_AGENT)).values():
             if (tool.metadata or {}).get("readOnlyHint") is not True:
+                continue
+            if (tool.metadata or {}).get("local_tool") is True:
+                tool_map[tool.name] = tool
                 continue
             security = get_tool_policy(tool)["security"]
             mode = security["approvalMode"]
             if mode == "none" or (mode == "conditional" and security.get("defaultAction") == "allow"):
                 tool_map[tool.name] = tool
-        tool_map[search_file_content.name] = search_file_content
         return list(tool_map.values())
 
     async def execute_tool(call: ToolCall) -> list[ToolMessage]:
