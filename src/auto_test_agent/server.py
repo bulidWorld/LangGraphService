@@ -10,17 +10,12 @@ from ag_ui.core.types import RunAgentInput
 from ag_ui.encoder import EventEncoder
 from ag_ui_langgraph import LangGraphAgent
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import StreamingResponse
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg_pool import AsyncConnectionPool
 
-from auto_test_agent.graph import (
-    AutoTestRequestError,
-    build_graph,
-    extract_user_message_text,
-    extract_repository_and_branch,
-)
+from auto_test_agent.graph import build_graph
 from graph_constants import AUTO_TEST_AGENT
 from k8s_ops_agent.activity.events import event_generator
 from k8s_ops_agent.db_config import database_conninfo
@@ -86,25 +81,15 @@ router = APIRouter()
 @router.post("/auto-test-agent", name="auto_test_agent_endpoint")
 async def auto_test_agent_endpoint(
     input_data: RunAgentInput, request: Request
-) -> Response:
-    """校验代码仓和 branch 后运行 A2A 子图并返回 AG-UI SSE。
+) -> StreamingResponse:
+    """使用 AG-UI SDK 运行自动测试 agent 并返回标准事件流。
 
     参数：
         input_data: AG-UI 输入，包含用户消息和会话标识。
         request: 当前 HTTP 请求，用于读取 SSE Accept 头及应用状态。
-    返回值：成功时返回 AG-UI SSE；参数缺失时返回 400 JSON。
+    返回值：AG-UI 编码的服务端事件流。
     """
-    try:
-        normalized_input = await validate_resume(input_data, request)
-        messages = normalized_input.messages
-        if not messages:
-            raise AutoTestRequestError("请在消息中提供代码仓库地址和 branch")
-        last_message = messages[-1]
-        user_text = extract_user_message_text(last_message)
-        extract_repository_and_branch(user_text)
-    except AutoTestRequestError as error:
-        return JSONResponse(status_code=400, content={"detail": str(error)})
-
+    normalized_input = await validate_resume(input_data, request)
     encoder = EventEncoder(accept=request.headers.get("accept"))
     request_agent = getattr(request.app.state, "auto_test_agent", request.app.state.agent).clone()
     return StreamingResponse(
