@@ -30,6 +30,35 @@ class AutoTestRequestError(ValueError):
     """用户消息缺少代码仓库或 branch 时抛出的请求异常。"""
 
 
+def extract_user_message_text(message: Any) -> str:
+    """校验消息是否为用户消息并提取其文本内容。
+
+    参数：
+        message: AG-UI 用户消息或 LangChain HumanMessage。
+    返回值：消息正文文本。
+    异常：消息不是用户消息或正文不是文本时抛出 AutoTestRequestError。
+    """
+    if isinstance(message, HumanMessage):
+        content = message.text
+    elif getattr(message, "role", None) == "user":
+        content = getattr(message, "content", None)
+    else:
+        raise AutoTestRequestError("最后一条消息必须是用户消息")
+
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        # AG-UI 多模态消息中仅拼接文本片段，忽略图片等非文本内容。
+        parts = [
+            item.get("text", "")
+            for item in content
+            if isinstance(item, dict) and item.get("type") == "text"
+        ]
+        if all(isinstance(part, str) for part in parts):
+            return "".join(parts)
+    raise AutoTestRequestError("用户消息内容必须包含文本")
+
+
 def extract_repository_and_branch(text: str) -> tuple[str, str]:
     """从用户消息中提取 Git 仓库地址和 branch。
 
@@ -74,9 +103,10 @@ async def prepare_a2a_request(
     """
     del config  # 当前节点不需要额外的运行配置。
     messages = state.get("messages", [])
-    if not messages or not isinstance(messages[-1], HumanMessage):
+    if not messages:
         raise AutoTestRequestError("最后一条消息必须是用户消息")
-    repository, branch = extract_repository_and_branch(messages[-1].text)
+    user_text = extract_user_message_text(messages[-1])
+    repository, branch = extract_repository_and_branch(user_text)
     return {
         "a2a_payload": {
             "message": {
@@ -87,7 +117,7 @@ async def prepare_a2a_request(
                         "type": "coding",
                         "repository": repository,
                         "branch": branch,
-                        "instruction": messages[-1].text.strip(),
+                        "instruction": user_text.strip(),
                     }
                 }],
             }

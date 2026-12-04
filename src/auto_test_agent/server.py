@@ -15,7 +15,12 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg_pool import AsyncConnectionPool
 
-from auto_test_agent.graph import AutoTestRequestError, build_graph
+from auto_test_agent.graph import (
+    AutoTestRequestError,
+    build_graph,
+    extract_user_message_text,
+    extract_repository_and_branch,
+)
 from graph_constants import AUTO_TEST_AGENT
 from k8s_ops_agent.activity.events import event_generator
 from k8s_ops_agent.db_config import database_conninfo
@@ -94,14 +99,9 @@ async def auto_test_agent_endpoint(
         messages = normalized_input.messages
         if not messages:
             raise AutoTestRequestError("请在消息中提供代码仓库地址和 branch")
-        from langchain_core.messages import HumanMessage
-
         last_message = messages[-1]
-        if not isinstance(last_message, HumanMessage):
-            raise AutoTestRequestError("最后一条消息必须是用户消息")
-        from auto_test_agent.graph import extract_repository_and_branch
-
-        extract_repository_and_branch(last_message.text)
+        user_text = extract_user_message_text(last_message)
+        extract_repository_and_branch(user_text)
     except AutoTestRequestError as error:
         return JSONResponse(status_code=400, content={"detail": str(error)})
 
