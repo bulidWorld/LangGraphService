@@ -9,6 +9,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
+from auto_test_agent.prompts import get_auto_test_task_instruction
 from auto_test_agent.state import AutoTestRequestError, AutoTestState
 
 
@@ -75,8 +76,8 @@ def extract_repository_and_branch(text: str) -> tuple[str, str]:
 
 async def prepare_a2a_request(
     state: AutoTestState, config: RunnableConfig
-) -> dict[str, Any]:
-    """将本轮用户消息转换为 A2A coding 请求。
+) -> dict[str, Any]: 
+    """将本轮用户消息转换为 A2A coding请求。
 
     参数：
         state: 包含本轮用户消息的图状态。
@@ -99,7 +100,7 @@ async def prepare_a2a_request(
                         "type": "coding",
                         "repository": repository,
                         "branch": branch,
-                        "instruction": user_text.strip(),
+                        "instruction": get_auto_test_task_instruction(user_text.strip()),
                     }
                 }],
             }

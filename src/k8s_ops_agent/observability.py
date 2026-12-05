@@ -6,6 +6,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 import traceback
 import uuid
@@ -17,6 +18,22 @@ from typing import Any, AsyncGenerator, TypeVar
 _trace_id: contextvars.ContextVar[str] = contextvars.ContextVar(
     "trace_id", default="-"
 )
+
+
+def _filter_successful_httpx_request_log(record: logging.LogRecord) -> bool:
+    """过滤 HTTPX 发出的成功请求日志。
+
+    参数：
+        record: 待处理的日志记录。
+    返回值：非 HTTPX 成功请求日志返回 True，其余返回 False。
+    """
+    if record.name != "httpx" or not record.getMessage().startswith("HTTP Request:"):
+        return True
+    match = re.search(r'HTTP/\d(?:\.\d)?\s+(\d{3})\b', record.getMessage())
+    if match is None:
+        return True
+    status = int(match.group(1))
+    return not 200 <= status < 300
 
 
 class JsonFormatter(logging.Formatter):
@@ -45,6 +62,7 @@ class JsonFormatter(logging.Formatter):
 def configure_logging() -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
+    handler.addFilter(_filter_successful_httpx_request_log)
     root = logging.getLogger()
     root.handlers.clear()
     root.addHandler(handler)
