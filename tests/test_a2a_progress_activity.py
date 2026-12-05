@@ -162,7 +162,7 @@ class A2AProgressActivityTest(unittest.TestCase):
             CustomEvent(name=A2A_PROGRESS_EVENT, value=progress), state,
         ))
         deltas = [event for event in events if event.type == EventType.ACTIVITY_DELTA]
-        self.assertEqual(len(deltas), 2)
+        self.assertEqual(len(deltas), 1)
         output = deltas[0].patch[0].value["output"]
         self.assertEqual(output, progress)
         self.assertEqual(deltas[0].patch[0].value["status"], "running")
@@ -260,8 +260,8 @@ class A2AProgressActivityTest(unittest.TestCase):
         ))
         self.validator.validate(state.content)
 
-    def test_message_part_creates_completed_a2a_activity(self) -> None:
-        """验证协议 MESSAGE 事件生成的 AG-UI 活动状态为 completed。
+    def test_message_part_keeps_nonterminal_a2a_task_running(self) -> None:
+        """验证非终态协议 MESSAGE 不会提前结束 A2A 任务活动。
 
         参数：无。
         返回值：无；消息活动未完成时断言失败。
@@ -284,14 +284,54 @@ class A2AProgressActivityTest(unittest.TestCase):
 
         message_activity = state.content["events"][0]
         self.assertEqual(message_activity["type"], "a2a_task")
-        self.assertEqual(message_activity["status"], "completed")
+        self.assertEqual(message_activity["status"], "running")
         self.assertEqual(message_activity["output"]["status"]["message"]["parts"][0]["data"]["text"], "执行结果已生成")
-        self.assertIsNotNone(message_activity["finishedAt"])
+        self.assertIsNone(message_activity["finishedAt"])
         self.assertEqual(len(state.content["events"]), 1)
         self.validator.validate(state.content)
 
-    def test_plain_text_status_message_activity_is_completed(self) -> None:
-        """验证普通文本 message 即使远端任务仍为 WORKING，其 AG-UI 事件活动也会结束。
+    def test_original_stream_updates_reuse_one_task_activity_and_close_it(self) -> None:
+        """重放原始 A2A 流中的工具及任务事件，验证任务活动去重并在终态闭环。
+
+        参数：无。
+        返回值：无；任务活动重复、工具未闭环或最终任务状态未完成时断言失败。
+        """
+        fixture_path = Path(__file__).with_name("fixtures_a2a_task_lifecycle.json")
+        with fixture_path.open(encoding="utf-8") as fixture_file:
+            stream_events = json.load(fixture_file)
+        state = ActivityState(RunAgentInput(thread_id="thread-original", run_id="run-original", messages=[]))
+        handler = CustomEventHandler()
+        emitted = []
+
+        for stream_event in stream_events:
+            status_update = stream_event["statusUpdate"]
+            progress = {
+                "taskId": status_update["taskId"],
+                "status": status_update["status"],
+                "update": stream_event,
+            }
+            emitted.extend(handler.handle(CustomEvent(name=A2A_PROGRESS_EVENT, value=progress), state))
+
+        tasks = [item for item in state.content["events"] if item["type"] == "a2a_task"]
+        tools = [item for item in state.content["events"] if item["type"] == "a2a_tool_execution"]
+        task_patches = [
+            operation for event in emitted if event.type == EventType.ACTIVITY_DELTA
+            for operation in event.patch
+            if operation.path == "/events/-" and operation.value.get("type") == "a2a_task"
+        ]
+
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(len(task_patches), 1)
+        self.assertEqual(tasks[0]["correlation"]["taskId"], "1d5d263a-cac5-4dd5-be52-b0cdb8419837")
+        self.assertEqual(tasks[0]["status"], "completed")
+        self.assertIsNotNone(tasks[0]["finishedAt"])
+        self.assertEqual(len(tools), 1)
+        self.assertEqual(tools[0]["status"], "completed")
+        self.assertIsNotNone(tools[0]["finishedAt"])
+        self.validator.validate(state.content)
+
+    def test_plain_text_status_message_keeps_task_running(self) -> None:
+        """验证普通文本 message 不会覆盖远端 WORKING 状态。
 
         参数：无。
         返回值：无；事件活动状态不符合预期时断言失败。
@@ -317,13 +357,13 @@ class A2AProgressActivityTest(unittest.TestCase):
         ))
 
         activity = state.content["events"][0]
-        self.assertEqual(activity["status"], "completed")
-        self.assertIsNotNone(activity["finishedAt"])
+        self.assertEqual(activity["status"], "running")
+        self.assertIsNone(activity["finishedAt"])
         self.assertEqual(activity["output"]["status"]["state"], "TASK_STATE_WORKING")
         self.validator.validate(state.content)
 
-    def test_structured_message_part_marks_progress_completed(self) -> None:
-        """验证 data.type=MESSAGE 的文本 part 会结束对应 AG-UI 活动。
+    def test_structured_message_part_keeps_task_running(self) -> None:
+        """验证 data.type=MESSAGE 文本不会提前结束仍在执行的任务。
 
         参数：无。
         返回值：无；活动状态未标记 completed 时断言失败。
@@ -349,8 +389,8 @@ class A2AProgressActivityTest(unittest.TestCase):
         ))
 
         activity = state.content["events"][0]
-        self.assertEqual(activity["status"], "completed")
-        self.assertIsNotNone(activity["finishedAt"])
+        self.assertEqual(activity["status"], "running")
+        self.assertIsNone(activity["finishedAt"])
         self.validator.validate(state.content)
 
     def test_tool_exit_code_marks_a2a_tool_failed(self) -> None:

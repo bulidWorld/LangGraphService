@@ -238,9 +238,6 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
         "TASK_STATE_INPUT_REQUIRED": "awaiting_input",
         "TASK_STATE_AUTH_REQUIRED": "awaiting_auth",
     }.get(remote_state, "running")
-    # A2A 可用普通 text part 承载一次完整的 MESSAGE；该 AG-UI 活动表示单条事件，应该结束。
-    if message_text and status == "running":
-        status = "completed"
     progress_output = {
         "taskId": task_id,
         "status": task_status,
@@ -254,15 +251,17 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
         "finishedAt": iso_now() if status in {"completed", "failed", "cancelled", "rejected"} else None,
     }
     yield from state.ensure_snapshot()
-    state.latest_a2a_activity, delta = state.add_activity("a2a_task", "远端任务", values)
-    # 新增 patch 必须先发送，确保客户端收到后续更新时对应数组项已存在。
-    yield delta
-    # 立即发送当前状态增量；状态由远端 TaskStatus 或 MESSAGE 事件映射得出。
-    yield state.update_activity(state.latest_a2a_activity, {
-        "status": values["status"], "finishedAt": values["finishedAt"],
-        "output": values["output"], "error": values["error"],
-        "correlation": values["correlation"],
-    })
+    activity_key = task_id or "__unknown_task__"
+    activity = state.a2a_activities.get(activity_key)
+    if activity is None:
+        state.latest_a2a_activity, delta = state.add_activity("a2a_task", "远端任务", values)
+        state.a2a_activities[activity_key] = state.latest_a2a_activity
+        # 新增 patch 直接包含完整状态，避免先插入后重复发送相同字段更新。
+        yield delta
+    else:
+        state.latest_a2a_activity = activity
+        # 同一远端任务的状态更新复用原活动，直到远端任务进入终态。
+        yield state.update_activity(activity, values)
     yield from _a2a_tool_lifecycle(message, state)
 
 
