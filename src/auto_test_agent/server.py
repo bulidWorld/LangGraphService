@@ -90,9 +90,25 @@ async def auto_test_agent_endpoint(
     返回值：AG-UI 编码的服务端事件流。
     """
     normalized_input = await validate_resume(input_data, request)
+    normalized_input = extract_agent_context(normalized_input)
     encoder = EventEncoder(accept=request.headers.get("accept"))
     request_agent = getattr(request.app.state, "auto_test_agent", request.app.state.agent).clone()
     return StreamingResponse(
         event_generator(input_data, normalized_input, request_agent, encoder),
         media_type=encoder.get_content_type(),
     )
+
+def extract_agent_context(normalized_input):
+    # 将 AG-UI Context 转成图状态字段，供请求节点直接读取仓库配置。
+    agent_context = {
+        item.description: item.value
+        for item in (normalized_input.context or [])
+    }
+    context_state = {
+        "repositoryBranch": agent_context.get("repositoryBranch", ""),
+        "repositoryUrl": agent_context.get("repositoryUrl", ""),
+    }
+    normalized_input = normalized_input.model_copy(
+        update={"state": {**(normalized_input.state or {}), **context_state}}
+    )
+    return normalized_input

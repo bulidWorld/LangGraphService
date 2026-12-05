@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from typing import Any
 
@@ -42,38 +41,6 @@ def extract_user_message_text(message: Any) -> str:
     raise AutoTestRequestError("用户消息内容必须包含文本")
 
 
-def extract_repository_and_branch(text: str) -> tuple[str, str]:
-    """从用户消息中提取 Git 仓库地址和 branch。
-
-    参数：
-        text: 用户当前发送的完整消息。
-    返回值：代码仓库地址和 branch 名称。
-    异常：无法识别仓库或 branch 时抛出 AutoTestRequestError。
-    """
-    repository_match = re.search(
-        r"(?P<url>(?:https?|ssh)://[^\s<>\"']+|git@[^:\s]+:[^\s<>\"']+)",
-        text,
-        re.IGNORECASE,
-    )
-    branch_match = re.search(
-        r"(?im)(?:branch|分支)\s*[:：=]?\s*[`\"']?(?P<branch>[^\s,，;；`\"']+)",
-        text,
-    )
-    if repository_match is None or branch_match is None:
-        missing = []
-        if repository_match is None:
-            missing.append("代码仓库地址")
-        if branch_match is None:
-            missing.append("branch")
-        raise AutoTestRequestError(f"请在消息中提供{'和'.join(missing)}")
-
-    repository = repository_match.group("url").rstrip(".,，;；)")
-    branch = branch_match.group("branch").strip().removeprefix("refs/heads/")
-    if not repository or not branch:
-        raise AutoTestRequestError("代码仓库地址和 branch 不能为空")
-    return repository, branch
-
-
 async def prepare_a2a_request(
     state: AutoTestState, config: RunnableConfig
 ) -> dict[str, Any]: 
@@ -84,12 +51,20 @@ async def prepare_a2a_request(
         config: LangGraph 运行配置。
     返回值：更新 A2A 请求载荷及清空后的任务生命周期状态。
     """
-    del config  # 当前节点不需要额外的运行配置。
+    del config  # 仓库信息已由入口节点写入图状态。
     messages = state.get("messages", [])
     if not messages:
         raise AutoTestRequestError("最后一条消息必须是用户消息")
     user_text = extract_user_message_text(messages[-1])
-    repository, branch = extract_repository_and_branch(user_text)
+    repository = str(state.get("repositoryUrl", "")).strip()
+    branch = str(state.get("repositoryBranch", "")).strip()
+    if not repository or not branch:
+        missing = []
+        if not repository:
+            missing.append("代码仓库地址")
+        if not branch:
+            missing.append("branch")
+        raise AutoTestRequestError(f"Agent Context 未配置{'和'.join(missing)}")
     return {
         "a2a_payload": {
             "message": {
