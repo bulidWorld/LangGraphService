@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -98,17 +99,35 @@ async def auto_test_agent_endpoint(
         media_type=encoder.get_content_type(),
     )
 
-def extract_agent_context(normalized_input):
-    # 将 AG-UI Context 转成图状态字段，供请求节点直接读取仓库配置。
-    agent_context = {
-        item.description: item.value
-        for item in (normalized_input.context or [])
-    }
-    context_state = {
-        "repositoryBranch": agent_context.get("repositoryBranch", ""),
-        "repositoryUrl": agent_context.get("repositoryUrl", ""),
-    }
-    normalized_input = normalized_input.model_copy(
-        update={"state": {**(normalized_input.state or {}), **context_state}}
-    )
-    return normalized_input
+def extract_agent_context(normalized_input: RunAgentInput) -> RunAgentInput:
+    """将 AG-UI Context 中的仓库配置合并到图状态。
+
+    参数：
+        normalized_input: 已完成恢复校验的 AG-UI 请求。
+    返回值：补充仓库地址和分支状态后的 AG-UI 请求。
+    """
+    # 兼容以字段名作为 description 的 Context，以及 value 中嵌套 JSON 的上下文。
+    agent_context: dict[str, object] = {}
+    for item in normalized_input.context or []:
+        description = str(item.description or "").strip()
+        value = item.value
+        if description in {"repositoryBranch", "repositoryUrl"}:
+            agent_context[description] = value
+        if isinstance(value, dict):
+            agent_context.update(value)
+        elif isinstance(value, str):
+            try:
+                decoded_value = json.loads(value)
+            except json.JSONDecodeError:
+                decoded_value = None
+            if isinstance(decoded_value, dict):
+                agent_context.update(decoded_value)
+
+    # Context 有有效值时覆盖 state；缺失或空值时保留 state 原值。
+    context_state = dict(normalized_input.state or {})
+    for field in ("repositoryBranch", "repositoryUrl"):
+        value = agent_context.get(field)
+        if value is not None and str(value).strip():
+            context_state[field] = value
+
+    return normalized_input.model_copy(update={"state": context_state})
