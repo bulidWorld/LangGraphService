@@ -19,6 +19,7 @@ class AutoTestState(MessagesState, total=False):
     a2a_artifacts: list[dict[str, Any]]
     repositoryBranch: str
     repositoryUrl: str
+    task_instruction_sent: bool
 
 
 class AutoTestRequestError(ValueError):

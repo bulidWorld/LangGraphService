@@ -51,13 +51,13 @@ async def prepare_a2a_request(
         config: LangGraph 运行配置。
     返回值：更新 A2A 请求载荷及清空后的任务生命周期状态。
     """
-    del config  # 仓库信息已由入口节点写入图状态。
     messages = state.get("messages", [])
     if not messages:
         raise AutoTestRequestError("最后一条消息必须是用户消息")
     user_text = extract_user_message_text(messages[-1])
     repository = str(state.get("repositoryUrl", "")).strip()
     branch = str(state.get("repositoryBranch", "")).strip()
+    session_id = str(config.get("configurable", {}).get("thread_id", "")).strip()
     if not repository or not branch:
         missing = []
         if not repository:
@@ -65,6 +65,11 @@ async def prepare_a2a_request(
         if not branch:
             missing.append("branch")
         raise AutoTestRequestError(f"Agent Context 未配置{'和'.join(missing)}")
+    instruction = (
+        user_text
+        if state.get("task_instruction_sent", False)
+        else get_auto_test_task_instruction(user_text)
+    )
     return {
         "a2a_payload": {
             "message": {
@@ -73,9 +78,10 @@ async def prepare_a2a_request(
                 "parts": [{
                     "data": {
                         "type": "coding",
+                        "sessionId": session_id,
                         "repository": repository,
                         "branch": branch,
-                        "instruction": get_auto_test_task_instruction(user_text.strip()),
+                        "instruction": instruction,
                     }
                 }],
             }
@@ -86,4 +92,5 @@ async def prepare_a2a_request(
         "a2a_status": {},
         "a2a_events": [],
         "a2a_artifacts": [],
+        "task_instruction_sent": True,
     }
