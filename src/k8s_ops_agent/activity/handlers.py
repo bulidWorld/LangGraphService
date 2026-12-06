@@ -254,19 +254,19 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
     activity_key = task_id or "__unknown_task__"
     activity = state.a2a_activities.get(activity_key)
     if activity is None:
-        state.latest_a2a_activity, delta = state.add_activity("a2a_task", "远端任务", values)
+        state.latest_a2a_activity, delta = state.add_activity("a2a_task", "Coding Agent", values)
         state.a2a_activities[activity_key] = state.latest_a2a_activity
         # 新增 patch 直接包含完整状态，避免先插入后重复发送相同字段更新。
         yield delta
     else:
         state.latest_a2a_activity = activity
-        # 同一远端任务的状态更新复用原活动，直到远端任务进入终态。
+        # 同一Coding Agent的状态更新复用原活动，直到Coding Agent进入终态。
         yield state.update_activity(activity, values)
     yield from _a2a_tool_lifecycle(message, state)
 
 
 class CustomEventHandler:
-    """将指定 AG-UI CUSTOM 事件转换为远端任务活动。"""
+    """将指定 AG-UI CUSTOM 事件转换为Coding Agent活动。"""
 
     def handle(self, event: Any, state: ActivityState) -> Iterator[BaseEvent]:
         """处理 A2A progress 自定义事件，其他 CUSTOM 事件照常透传。
@@ -581,7 +581,7 @@ def _finish_run(
 
     参数：state 为本次运行的活动状态，status 为运行终态，error 为错误信息，
         interrupted 表示运行是否暂停等待审批，approval_activities_marked 表示已按审批请求更新工具活动。
-    返回值：按远端任务、步骤、工具调用、运行的顺序产生相关增量事件。
+    返回值：按Coding Agent、步骤、工具调用、运行的顺序产生相关增量事件。
     """
     latest_a2a_activity = state.latest_a2a_activity
     if status == "failed" and latest_a2a_activity is not None and latest_a2a_activity["status"] == "running":

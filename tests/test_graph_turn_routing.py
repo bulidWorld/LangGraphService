@@ -135,11 +135,11 @@ class GraphTurnRoutingTest(unittest.IsolatedAsyncioTestCase):
         requests = iter([(explicit_request, ""), (request, "new-task")])
 
         async def remote_events(payload):
-            """校验实际 SDK 可解析增量请求并模拟远端任务完成。
+            """校验实际 SDK 可解析增量请求并模拟Coding Agent完成。
 
             参数：
                 payload: 主图续聊时发出的 A2A 请求。
-            返回值：远端任务快照的异步迭代器。
+            返回值：Coding Agent快照的异步迭代器。
             """
             message = A2AClient._message_request(payload).message
             expected_text, expected_task_id = next(requests)

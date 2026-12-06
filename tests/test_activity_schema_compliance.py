@@ -51,7 +51,7 @@ class ActivitySchemaComplianceTest(unittest.TestCase):
             "tool": {"name": "remote", "server": "a2a-agent"},
             "correlation": {"toolCallId": "remote-call"},
         })
-        state.add_activity("a2a_task", "远端任务", {
+        state.add_activity("a2a_task", "Coding Agent", {
             "correlation": {"taskId": "task-1"},
             "output": {
                 "taskId": "task-1",

@@ -32,7 +32,7 @@ $defs:
     properties:
       taskId:
         $ref: '#/$defs/nonEmptyString'
-        description: A2A 远端任务标识，用于关联同一任务产生的产物。
+        description: A2A Coding Agent标识，用于关联同一任务产生的产物。
       contextId:
         $ref: '#/$defs/nonEmptyString'
         description: A2A 上下文标识；源事件未提供时可省略。

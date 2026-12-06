@@ -31,7 +31,7 @@
           "id": "a2a_task-example",
           "sequence": 1,
           "type": "a2a_task",
-          "title": "远端任务",
+          "title": "Coding Agent",
           "status": "running",
           "startedAt": "2026-11-27T03:59:27.150888Z",
           "updatedAt": "2026-11-27T03:59:27.150888Z",

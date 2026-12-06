@@ -50,4 +50,4 @@ examples:
   - type: RUN_FINISHED
     threadId: thread-1
     runId: run-2
-    result: 远端任务已完成。
+    result: Coding Agent已完成。

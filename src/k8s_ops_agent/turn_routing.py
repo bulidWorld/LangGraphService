@@ -30,7 +30,7 @@ class TurnRouting(BaseModel):
 
 
 def _coding_context_id(state: TurnRoutingState) -> str:
-    """从远端任务或流式响应读取 A2A 上下文标识，兼容已有 checkpoint。
+    """从Coding Agent或流式响应读取 A2A 上下文标识，兼容已有 checkpoint。
 
     参数：
         state: 当前会话保存的 A2A 任务和事件。

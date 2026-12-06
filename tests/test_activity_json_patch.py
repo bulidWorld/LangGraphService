@@ -30,7 +30,7 @@ class ActivityJsonPatchTest(unittest.TestCase):
             "status": "completed", "finishedAt": "2026-11-29T02:16:40.485Z", "output": None,
         }))
 
-        remote, delta = state.add_activity("a2a_task", "远端任务", {
+        remote, delta = state.add_activity("a2a_task", "Coding Agent", {
             "status": "completed", "finishedAt": "2026-11-29T02:16:40.550Z",
             "output": {"taskId": "task-test", "status": {"state": "TASK_STATE_COMPLETED"}, "update": {"status": {"state": "TASK_STATE_COMPLETED"}}},
             "error": None, "correlation": {"taskId": "task-test"},
@@ -58,7 +58,7 @@ class ActivityJsonPatchTest(unittest.TestCase):
         """
         state = ActivityState(RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[]))
         snapshot = state.snapshot()
-        item, _ = state.add_activity("a2a_task", "远端任务")
+        item, _ = state.add_activity("a2a_task", "Coding Agent")
         state.update_activity(item, {"output": {"text": "更新内容"}})
 
         self.assertEqual(snapshot.content["events"], [])

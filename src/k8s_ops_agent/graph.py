@@ -314,7 +314,7 @@ async def a2a_fallback_node(state: AgentState) -> dict[str, list[BaseMessage]]:
     response = await _model().ainvoke([
         SystemMessage(content=(
             "远端编码助手本轮没有返回可用答复。请根据对话历史回答用户最后一条消息，"
-            "提供已有信息能支持的解释或建议。不要声称远端任务已执行或完成，"
+            "提供已有信息能支持的解释或建议。不要声称Coding Agent已执行或完成，"
             "也不要编造新的执行结果。若信息不足，请明确说明。"
         )),
         *state.get("messages", []),

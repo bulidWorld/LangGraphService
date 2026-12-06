@@ -208,7 +208,7 @@ def build_a2a_task_graph(client: A2AClient | None = None) -> Any:
         参数：
             state: 包含 a2a_payload 的子图状态。
             config: LangChain 回调配置。
-        返回值：远端任务、状态、产物和事件。
+        返回值：Coding Agent、状态、产物和事件。
         """
         payload = state.get("a2a_payload")
         if not isinstance(payload, dict):
@@ -226,7 +226,7 @@ def build_a2a_task_graph(client: A2AClient | None = None) -> Any:
         参数：
             state: 包含已分配任务 ID 的子图状态。
             config: LangChain 回调配置。
-        返回值：远端任务、状态、产物和事件。
+        返回值：Coding Agent、状态、产物和事件。
         """
         a2a_client = client if client is not None else A2AClient()
         return await _collect_task_events(
