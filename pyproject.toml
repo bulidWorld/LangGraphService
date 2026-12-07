@@ -33,7 +33,7 @@ db = ["sqlalchemy[asyncio]>=2.0.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["k8s_ops_agent*", "auto_test_agent*", "tools*"]
+include = ["k8s_ops_agent*", "auto_test_agent*", "agent_state*", "tools*"]
 
 [tool.setuptools.package-dir]
 "" = "src"

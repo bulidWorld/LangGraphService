@@ -1,0 +1,135 @@
+openapi: 3.1.0
+info:
+  title: LangGraph Service REST API
+  version: 1.0.0
+  description: LangGraph 会话与线程状态接口。
+
+paths:
+  /threads/{thread_id}/state:
+    get:
+      operationId: getThreadState
+      summary: 查询线程消息状态
+      description: 根据 thread_id 获取线程当前检查点中的消息、后续节点和检查点标识。
+      parameters:
+        - name: thread_id
+          in: path
+          required: true
+          description: 线程唯一标识。
+          schema:
+            type: string
+            minLength: 1
+          example: abc123
+      responses:
+        '200':
+          description: 成功返回线程状态。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadStateResponse'
+              examples:
+                withState:
+                  summary: 线程存在状态
+                  value:
+                    values:
+                      messages:
+                        - id: msg-001
+                          type: human
+                          content: 检查集群状态
+                        - id: msg-002
+                          type: ai
+                          content: 集群运行正常
+                    next: []
+                    checkpoint:
+                      thread_id: abc123
+                      checkpoint_id: checkpoint-001
+                emptyState:
+                  summary: 线程没有检查点
+                  description: messages 和 next 为空数组，checkpoint_id 为空字符串。
+                  value:
+                    values:
+                      messages: []
+                    next: []
+                    checkpoint:
+                      thread_id: abc123
+                      checkpoint_id: ''
+        '422':
+          description: thread_id 缺失或格式无效。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Invalid thread_id
+
+components:
+  schemas:
+    ThreadStateResponse:
+      type: object
+      required:
+        - values
+        - next
+        - checkpoint
+      properties:
+        values:
+          type: object
+          description: 当前检查点保存的线程状态值。
+          required:
+            - messages
+          properties:
+            messages:
+              type: array
+              description: 按会话顺序排列的消息。
+              items:
+                $ref: '#/components/schemas/ThreadMessage'
+        next:
+          type: array
+          description: 当前检查点之后待执行的节点名称；没有待执行节点时为空数组。
+          items:
+            type: string
+        checkpoint:
+          $ref: '#/components/schemas/ThreadCheckpoint'
+
+    ThreadMessage:
+      type: object
+      required:
+        - id
+        - type
+        - content
+      properties:
+        id:
+          type: string
+          description: 消息唯一标识。
+        type:
+          type: string
+          description: 消息类型，例如 human 或 ai。
+          enum:
+            - human
+            - ai
+            - system
+            - tool
+        content:
+          description: 消息内容，可以是文本或结构化内容。
+          oneOf:
+            - type: string
+            - type: array
+            - type: object
+
+    ThreadCheckpoint:
+      type: object
+      required:
+        - thread_id
+        - checkpoint_id
+      properties:
+        thread_id:
+          type: string
+          description: 检查点所属线程标识。
+        checkpoint_id:
+          type: string
+          description: 当前检查点唯一标识；线程没有状态时为空字符串。
+
+    ErrorResponse:
+      type: object
+      properties:
+        detail:
+          type: string
+          description: 错误说明。

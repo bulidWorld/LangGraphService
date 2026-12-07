@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from auto_test_agent.server import lifespan as auto_test_lifespan
 from auto_test_agent.server import router as auto_test_router
+from agent_state.router import router as agent_state_router
 from k8s_ops_agent.middleware import AccessLogMiddleware
 from k8s_ops_agent.observability import logger
 from k8s_ops_agent.server import lifespan as k8s_ops_lifespan
@@ -48,6 +49,7 @@ app.add_middleware(
 )
 app.include_router(k8s_ops_router)
 app.include_router(auto_test_router)
+app.include_router(agent_state_router)
 
 
 @app.get("/health")

@@ -60,6 +60,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         else:
             checkpointer = MemorySaver()
         graph = build_graph(checkpointer=checkpointer)
+        app.state.auto_test_graph = graph
         agent = LangGraphAgent(
             name=AUTO_TEST_AGENT,
             graph=graph,
