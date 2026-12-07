@@ -17,9 +17,9 @@ spec:
     spec:
       containers:
         - name: agent
-          # 替换为实际构建并推送的镜像地址。
-          image: lingxi.image.io/kunpeng/agent/langgraph-service/langgraph-service:v0.127
-          imagePullPolicy: IfNotPresent
+          # 镜像地址由 build_meta.json 的 path、name 和发布版本拼接。
+          image: lingxi.image.io/kunpeng/agent/langgraph-service/langgraph-service:v0.128
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 9090

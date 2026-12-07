@@ -35,9 +35,11 @@ paths:
                         - id: msg-001
                           type: human
                           content: 检查集群状态
+                          timestamp: '2026-12-07T05:00:00Z'
                         - id: msg-002
                           type: ai
                           content: 集群运行正常
+                          timestamp: '2026-12-07T05:00:03Z'
                     next: []
                     checkpoint:
                       thread_id: abc123
@@ -95,6 +97,7 @@ components:
         - id
         - type
         - content
+        - timestamp
       properties:
         id:
           type: string
@@ -113,6 +116,10 @@ components:
             - type: string
             - type: array
             - type: object
+        timestamp:
+          type: [string, 'null']
+          format: date-time
+          description: 消息进入线程状态时的 ISO 8601 时间；旧状态无法推导时为 null。
 
     ThreadCheckpoint:
       type: object
