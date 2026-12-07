@@ -275,6 +275,50 @@ def _has_a2a_content(parts: list[dict[str, Any]]) -> bool:
     )
 
 
+def _a2a_completion_text(events: list[dict[str, Any]]) -> str:
+    """提取 A2A TASK_STATE_COMPLETED 状态消息中的回复文本。
+
+    参数：
+        events: 本轮收到的 A2A 事件列表。
+    返回值：按原顺序换行拼接的完成文本，没有完成文本时返回空字符串。
+    """
+    for event in reversed(events):
+        status_update = event.get("statusUpdate") or event.get("status_update") or {}
+        status = status_update.get("status") or {}
+        if status.get("state") not in ("TASK_STATE_COMPLETED", 3):
+            continue
+        message = status.get("message") or {}
+        if message.get("role") not in ("ROLE_AGENT", 2):
+            continue
+        reply_parts = []
+        for part in message.get("parts", []):
+            if isinstance(part.get("text"), str) and part["text"].strip():
+                reply_parts.append(part["text"])
+                continue
+            data = part.get("data")
+            if (
+                isinstance(data, dict)
+                and data.get("type") == "MESSAGE"
+                and isinstance(data.get("text"), str)
+                and data["text"].strip()
+            ):
+                reply_parts.append(data["text"])
+        text = "\n".join(reply_parts)
+        if text:
+            return text
+    return ""
+
+
+async def a2a_completion_node(state: AgentState) -> dict[str, list[BaseMessage]]:
+    """将 A2A 完成内容追加到 LangGraph 的持久化对话历史。
+
+    参数：
+        state: 包含 A2A 事件的当前图状态。
+    返回值：包含一条 assistant 回复的消息更新。
+    """
+    return {"messages": [AIMessage(content=_a2a_completion_text(state.get("a2a_events", [])))]}
+
+
 def route_after_a2a(state: AgentState) -> str:
     """按本轮 A2A 收集到的消息或产物选择后续节点。
 
@@ -282,6 +326,8 @@ def route_after_a2a(state: AgentState) -> str:
         state: 包含本轮 A2A 事件、状态和合并后产物的图状态。
     返回值：有有效内容时结束主图，否则进入模型兜底节点。
     """
+    if _a2a_completion_text(state.get("a2a_events", [])):
+        return nodes.A2A_COMPLETION
     if any(
         _has_a2a_content(artifact.get("parts", []))
         for artifact in state.get("a2a_artifacts", [])
@@ -367,6 +413,7 @@ def build_graph(*, checkpointer: Any = None):
     )
     builder.add_node(nodes.FINALIZE, finalize_node)
     builder.add_node(nodes.A2A, build_a2a_task_graph())
+    builder.add_node(nodes.A2A_COMPLETION, a2a_completion_node)
     builder.add_node(nodes.A2A_FALLBACK, a2a_fallback_node)
     builder.add_edge(nodes.START, nodes.ROUTE_TURN)
     builder.add_edge(nodes.CONTEXT_COMPRESSION, nodes.ASSISTANT)
@@ -382,6 +429,10 @@ def build_graph(*, checkpointer: Any = None):
         [nodes.APPROVE_POD_HANDOFF, nodes.FINALIZE],
     )
     builder.add_edge(nodes.FINALIZE, nodes.END)
-    builder.add_conditional_edges(nodes.A2A, route_after_a2a, [nodes.A2A_FALLBACK, nodes.END])
+    builder.add_conditional_edges(
+        nodes.A2A, route_after_a2a,
+        [nodes.A2A_COMPLETION, nodes.A2A_FALLBACK, nodes.END],
+    )
+    builder.add_edge(nodes.A2A_COMPLETION, nodes.END)
     builder.add_edge(nodes.A2A_FALLBACK, nodes.END)
     return build_opik_graph(builder.compile(checkpointer=checkpointer))

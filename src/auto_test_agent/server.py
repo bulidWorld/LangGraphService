@@ -66,7 +66,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             description="Run automated tests for the user provided Git repository and branch",
             config={"recursion_limit": 100},
             enable_legacy_on_interrupt_event=False,
-            emit_raw_events=True,
+            emit_raw_events=False,
         )
         app.state.agent = agent
         app.state.auto_test_agent = agent
