@@ -15,7 +15,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from k8s_ops_agent import graph as agent_graph
 from k8s_ops_agent import graph_node_constants as nodes
-from k8s_ops_agent.a2a_client.client import A2AClient
+from a2a_client.client import A2AClient
 from k8s_ops_agent.activity.events import event_generator
 from k8s_ops_agent.turn_routing import TurnRouting
 

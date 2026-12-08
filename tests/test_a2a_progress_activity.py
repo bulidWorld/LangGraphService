@@ -14,7 +14,7 @@ from ag_ui.core.events import CustomEvent, EventType, RunFinishedEvent, RunStart
 from ag_ui.core.types import RunAgentInput
 from ag_ui.encoder import EventEncoder
 
-from k8s_ops_agent.a2a_client.graph import A2A_PROGRESS_EVENT
+from a2a_client.graph import A2A_PROGRESS_EVENT
 from k8s_ops_agent.activity.events import event_generator
 from k8s_ops_agent.activity.handlers import CustomEventHandler
 from k8s_ops_agent.activity.state import ActivityState

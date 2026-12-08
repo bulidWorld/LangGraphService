@@ -8,7 +8,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
-from auto_test_agent.prompts import get_auto_test_task_instruction
+from auto_test_agent.prompts import  get_first_trun_auto_test_task_instruction
 from auto_test_agent.state import AutoTestRequestError, AutoTestState
 
 
@@ -68,7 +68,10 @@ async def prepare_a2a_request(
     instruction = (
         user_text
         if state.get("task_instruction_sent", False)
-        else get_auto_test_task_instruction(user_text)
+        else get_first_trun_auto_test_task_instruction(
+            user_text,
+            str(state.get("taskRunId", "")).strip(),
+        )
     )
     return {
         "a2a_payload": {

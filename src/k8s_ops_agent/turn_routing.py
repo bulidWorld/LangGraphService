@@ -13,7 +13,7 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from k8s_ops_agent import graph_node_constants as nodes
-from k8s_ops_agent.a2a_client import A2ATaskState
+from a2a_client import A2ATaskState
 from k8s_ops_agent.prompts import build_turn_routing_messages
 
 

@@ -126,7 +126,7 @@ def extract_agent_context(normalized_input: RunAgentInput) -> RunAgentInput:
 
     # Context 有有效值时覆盖 state；缺失或空值时保留 state 原值。
     context_state = dict(normalized_input.state or {})
-    for field in ("repositoryBranch", "repositoryUrl"):
+    for field in ("repositoryBranch", "repositoryUrl", "taskRunId"):
         value = agent_context.get(field)
         if value is not None and str(value).strip():
             context_state[field] = value

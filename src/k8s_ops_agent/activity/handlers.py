@@ -11,7 +11,7 @@ from ag_ui.core.events import (
 )
 
 from k8s_ops_agent import graph_node_constants as nodes
-from k8s_ops_agent.a2a_client.graph import A2A_ARTIFACT_EVENT, A2A_PROGRESS_EVENT
+from a2a_client.graph import A2A_ARTIFACT_EVENT, A2A_PROGRESS_EVENT
 from k8s_ops_agent.approve.mcp_tool import tool_approval_request_id
 
 from .state import ActivityState, iso_now, timestamp_ms

@@ -12,7 +12,7 @@ from langgraph.graph import StateGraph
 from typing_extensions import TypedDict
 
 from k8s_ops_agent import graph_node_constants as nodes
-from k8s_ops_agent.a2a_client.client import A2AClient
+from a2a_client.client import A2AClient
 from k8s_ops_agent.observability import logger
 
 

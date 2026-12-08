@@ -17,8 +17,8 @@ from langgraph.graph import MessagesState, StateGraph
 from langgraph.types import Command
 
 from k8s_ops_agent import graph_node_constants as nodes
-from k8s_ops_agent.a2a_client import build_a2a_task_graph
-from k8s_ops_agent.a2a_client.pod_parameters import extract_pod_parameters
+from a2a_client import build_a2a_task_graph
+from a2a_client.pod_parameters import extract_pod_parameters
 from k8s_ops_agent.approve.pod_handoff import request_pod_handoff_approval
 from k8s_ops_agent.context_compression import build_context_compression_node
 from tools.mcp_registry import get_operational_tool_map, get_tool_policy

@@ -1,6 +1,6 @@
 """执行 coding A2A 子图的图节点构造器。"""
 
-from k8s_ops_agent.a2a_client import build_a2a_task_graph
+from a2a_client import build_a2a_task_graph
 
 
 def build_a2a_node():
