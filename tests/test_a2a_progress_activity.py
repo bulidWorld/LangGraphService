@@ -130,6 +130,43 @@ class A2AToolStreamTest(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(payloads[-1]["result"], "远端答复\n检查完成")
 
+    async def test_failed_remote_message_is_in_run_finished_result(self) -> None:
+        """验证远端失败消息出现在 RUN_FINISHED.result 和 run 活动错误中。
+
+        参数：无。
+        返回值：无；结束事件缺少失败摘要或活动状态不正确时断言失败。
+        """
+        request = RunAgentInput(thread_id="thread-test", run_id="run-test", messages=[])
+        failure = "智能体任务失败：运行环境不可用"
+
+        async def run(_request: RunAgentInput) -> AsyncIterator[CustomEvent | RunFinishedEvent]:
+            """模拟远端 TASK_STATE_FAILED 后图正常结束的事件序列。
+
+            参数：_request 为服务传入的运行请求。
+            返回值：远端失败进度和运行结束事件。
+            """
+            yield CustomEvent(name=A2A_PROGRESS_EVENT, value={
+                "taskId": "remote-failed",
+                "status": {"state": "TASK_STATE_FAILED", "message": {
+                    "parts": [{"data": {"type": "MESSAGE", "text": failure}}],
+                }},
+            })
+            yield RunFinishedEvent(thread_id=request.thread_id, run_id=request.run_id)
+
+        payloads = [
+            json.loads(chunk.removeprefix("data: "))
+            async for chunk in event_generator(request, request, Mock(run=run), EventEncoder())
+        ]
+        self.assertEqual(payloads[-1]["type"], "RUN_FINISHED")
+        self.assertEqual(payloads[-1]["result"], failure)
+        snapshot = next(payload["content"] for payload in payloads if payload["type"] == "ACTIVITY_SNAPSHOT")
+        self.assertEqual(snapshot["run"]["status"], "running")
+        updates = [
+            operation for payload in payloads if payload["type"] == "ACTIVITY_DELTA"
+            for operation in payload["patch"]
+        ]
+        self.assertIn({"op": "replace", "path": "/run/status", "value": "failed"}, updates)
+
 
 class A2AProgressActivityTest(unittest.TestCase):
     """校验真实 handler 产生的 A2A 时间线数据。"""

@@ -23,7 +23,7 @@
             },
             "sessionId": {
               "type": ["string", "null"],
-              "description": "Service session UUID returned in an artifact's data.sessionId. Omit it, pass null, or pass a blank string to start a new session."
+              "description": "Service session UUID returned in the completed response MESSAGE event's sessionId. Omit it, pass null, or pass a blank string to start a new session."
             },
             "repository": {
               "type": "string",
@@ -114,13 +114,17 @@
           "type": "string",
           "description": "Assistant response text; used for MESSAGE events."
         },
+        "sessionId": {
+          "type": "string",
+          "description": "Service session UUID, returned as a MESSAGE event when the client needs to continue the session."
+        },
         "toolCallId": {
           "type": "string",
           "description": "Identifier of the tool call, when supplied by the SDK."
         },
         "toolName": {
           "type": "string",
-          "description": "Tool name, when supplied by the SDK."
+          "description": "工具名称。MCP 工具使用 Codex SDK 提供的具体工具名（例如 Read），其他工具使用对应的工具类型名。"
         },
         "arguments": {
           "$ref": "./a2a.json#/$defs/Value",
@@ -128,7 +132,7 @@
         },
         "result": {
           "$ref": "./a2a.json#/$defs/Value",
-          "description": "Tool result, when supplied by the SDK."
+          "description": "Tool result on TOOL_EXECUTION_END: aggregated command output (including an empty string), MCP tool result, file changes, or structured web search results. Omitted when the SDK provides no result."
         },
         "error": {
           "type": "string",
@@ -188,7 +192,22 @@
         {"$ref": "./a2a.json#/$defs/Part"},
         {
           "type": "object",
-          "anyOf": [
+          "properties": {
+            "mediaType": {
+              "type": "string",
+              "enum": [
+                "application/json",
+                "text/plain",
+                "text/markdown",
+                "text/x-diff",
+                "application/octet-stream",
+                "application/zip",
+                "text/uri-list"
+              ],
+              "description": "附件内容的媒体类型。"
+            }
+          },
+          "oneOf": [
             {"required": ["text"]},
             {"required": ["raw"]},
             {"required": ["url"]}
@@ -219,7 +238,12 @@
                           "properties": {
                             "parts": {
                               "type": "array",
-                              "items": {"$ref": "#/$defs/CodingAgentResponseMessagePart"}
+                              "items": {
+                                "allOf": [
+                                  {"$ref": "#/$defs/CodingAgentResponseMessagePart"},
+                                  {"type": "object", "required": ["data"]}
+                                ]
+                              }
                             }
                           }
                         }
@@ -264,7 +288,7 @@
     },
     "CodingAgentStreamResponse": {
       "title": "Coding Agent Stream Response",
-      "description": "Coding Agent SendStreamingMessage 的响应事件联合模型。statusUpdate 使用 CodingAgentStreamingStatusUpdateEvent 承载消息和工具过程事件；artifactUpdate 使用 CodingAgentStreamingArtifactUpdateEvent 承载附件。",
+      "description": "Coding Agent SendStreamingMessage 的响应事件联合模型。task 和 message 遵循基础 A2A 模型；statusUpdate 使用 CodingAgentStreamingStatusUpdateEvent 承载消息和工具过程事件；artifactUpdate 使用 CodingAgentStreamingArtifactUpdateEvent 承载附件。",
       "type": "object",
       "oneOf": [
         {
@@ -281,6 +305,22 @@
             "artifactUpdate": {"$ref": "#/$defs/CodingAgentStreamingArtifactUpdateEvent"}
           },
           "required": ["artifactUpdate"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "task": {"$ref": "./a2a.json#/$defs/Task"}
+          },
+          "required": ["task"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {"$ref": "#/$defs/CodingAgentMessage"}
+          },
+          "required": ["message"],
           "additionalProperties": false
         }
       ]

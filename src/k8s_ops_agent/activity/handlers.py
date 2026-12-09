@@ -230,6 +230,9 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
     if remote_state == "TASK_STATE_COMPLETED" and message_text:
         # 保存远端完成答复的文本供 RUN_FINISHED 使用。
         state.a2a_completed_text = message_text
+    elif remote_state == "TASK_STATE_FAILED":
+        # 失败状态消息或 artifact 是远端失败任务唯一可交付的诊断结果。
+        state.a2a_failed_text = message_text or _a2a_error_summary(message)
     status = {
         "TASK_STATE_COMPLETED": "completed",
         "TASK_STATE_FAILED": "failed",
@@ -632,19 +635,23 @@ class RunFinishedHandler:
         yield from state.ensure_snapshot()
         outcome = getattr(event, "outcome", None)
         interrupted = getattr(outcome, "type", None) == "interrupt"
-        if not interrupted and state.a2a_completed_text is not None:
+        if not interrupted and state.a2a_failed_text is not None:
+            event.result = state.a2a_failed_text
+        elif not interrupted and state.a2a_completed_text is not None:
             event.result = state.a2a_completed_text
         elif not interrupted and state.final_message_parts:
             event.result = "".join(state.final_message_parts)
         event.timestamp = event.timestamp or timestamp_ms()
-        status = "awaiting_approval" if interrupted else "completed"
+        status = "awaiting_approval" if interrupted else (
+            "failed" if state.a2a_failed_text is not None else "completed"
+        )
         approval_activities_marked = False
         if interrupted:
             for delta in _mark_approval_activities(outcome, state):
                 approval_activities_marked = True
                 yield delta
         yield from _finish_run(
-            state, status, None, interrupted,
+            state, status, state.a2a_failed_text if status == "failed" else None, interrupted,
             approval_activities_marked=approval_activities_marked,
         )
         yield event

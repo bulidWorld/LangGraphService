@@ -100,6 +100,7 @@ $defs:
           - text/x-diff
           - application/octet-stream
           - application/zip
+          - text/uri-list
         description: 内容的 MIME 类型；枚举覆盖 JSON、纯文本、Markdown、diff、二进制及 ZIP 文件。
       metadata:
         type: object

@@ -66,6 +66,7 @@ class ActivityState:
         self.latest_a2a_activity: dict[str, Any] | None = None
         self.a2a_activities: dict[str, dict[str, Any]] = {}
         self.a2a_completed_text: str | None = None
+        self.a2a_failed_text: str | None = None
         self.final_message_parts: list[str] = []
         self.snapshot_sent = False
 
