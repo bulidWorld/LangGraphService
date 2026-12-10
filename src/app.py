@@ -47,12 +47,14 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
-app.include_router(k8s_ops_router)
-app.include_router(auto_test_router)
-app.include_router(agent_state_router)
+SERVICE_NAME = "langgraph-service"
+
+app.include_router(k8s_ops_router, prefix=f"/{SERVICE_NAME}")
+app.include_router(auto_test_router, prefix=f"/{SERVICE_NAME}")
+app.include_router(agent_state_router, prefix=f"/{SERVICE_NAME}")
 
 
-@app.get("/health")
+@app.get(f"/{SERVICE_NAME}/health")
 async def health(request: Request) -> dict[str, object]:
     """返回组合服务及已配置 agent 的健康状态。
 

@@ -18,7 +18,7 @@ spec:
       containers:
         - name: agent
           # 镜像地址由 build_meta.json 的 path、name 和发布版本拼接。
-          image: lingxi.image.io/kunpeng/agent/langgraph-service/langgraph-service:v0.128
+          image: lingxi.image.io/kunpeng/agent/langgraph-service/langgraph-service:snapshot-0.0.1-20261210113240
           imagePullPolicy: Always
           ports:
             - name: http
@@ -35,13 +35,13 @@ spec:
               readOnly: true
           readinessProbe:
             httpGet:
-              path: /health
+              path: /langgraph-service/health
               port: 9090
             initialDelaySeconds: 10
             periodSeconds: 10
           livenessProbe:
             httpGet:
-              path: /health
+              path: /langgraph-service/health
               port: 9090
             initialDelaySeconds: 30
             periodSeconds: 20

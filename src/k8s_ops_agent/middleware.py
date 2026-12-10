@@ -171,7 +171,7 @@ class AccessLogMiddleware:
             )
             raise
         finally:
-            if path != "/health":
+            if path != "/langgraph-service/health":
                 payload_fields = {}
                 if log_payload:
                     request_body_text = _format_captured_body(

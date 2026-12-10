@@ -5,7 +5,7 @@ info:
   description: LangGraph 会话与线程状态接口。
 
 paths:
-  /threads/{thread_id}/state:
+  /langgraph-service/threads/{thread_id}/state:
     get:
       operationId: getThreadState
       summary: 查询线程消息状态

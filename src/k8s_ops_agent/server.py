@@ -39,7 +39,7 @@ def _filter_health_access_log(record: logging.LogRecord) -> bool:
         return True
 
     _, method, target, _, status = args
-    if method != "GET" or target.partition("?")[0] != "/health" or status != 200:
+    if method != "GET" or target.partition("?")[0] != "/langgraph-service/health" or status != 200:
         return True
 
     # Logger 已按原始 INFO 级别放行，降级后需要重新检查生效级别。
