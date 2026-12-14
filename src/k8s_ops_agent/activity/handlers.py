@@ -8,6 +8,9 @@ from ag_ui.core.events import (
     BaseEvent,
     EventType,
     CustomEvent,
+    TextMessageStartEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
 )
 
 from k8s_ops_agent import graph_node_constants as nodes
@@ -172,6 +175,36 @@ def _a2a_tool_lifecycle(message: Any, state: ActivityState) -> Iterator[BaseEven
             yield delta
 
 
+def _a2a_message_events(message: Any, remote_state: Any, state: ActivityState) -> Iterator[BaseEvent]:
+    """将工作状态中的 A2A MESSAGE part 转成 AG-UI 文本消息事件。
+
+    参数：message 为 A2A TaskStatus.message；remote_state 为 A2A 任务状态；state 为当前活动状态。
+    返回值：按消息开始、文本内容、消息结束顺序产生的 AG-UI 事件。
+    """
+    if remote_state != "TASK_STATE_WORKING" or not isinstance(message, dict):
+        return
+    parts = message.get("parts")
+    if not isinstance(parts, list):
+        return
+
+    for index, part in enumerate(parts):
+        data = part.get("data") if isinstance(part, dict) else None
+        if not isinstance(data, dict) or data.get("type") != "MESSAGE":
+            continue
+        text = data.get("text")
+        if not isinstance(text, str):
+            continue
+        message_id = message.get("messageId")
+        if not isinstance(message_id, str) or not message_id:
+            message_id = f"a2a-{message.get('taskId') or 'message'}-{state.sequence + 1}-{index}"
+        # A2A agent 角色映射为 AG-UI assistant；按协议消息 ID 累计最终回复文本。
+        state.final_message_id = message_id
+        state.final_message_parts.append(text)
+        yield TextMessageStartEvent(timestamp=timestamp_ms(), message_id=message_id, role="assistant")
+        yield TextMessageContentEvent(timestamp=timestamp_ms(), message_id=message_id, delta=text)
+        yield TextMessageEndEvent(timestamp=timestamp_ms(), message_id=message_id)
+
+
 class RawEventHandler:
     """过滤 A2A 进度的原始副本，其他 RAW 事件照常转发。"""
 
@@ -266,6 +299,7 @@ def _a2a_progress_activity(progress: Any, state: ActivityState) -> Iterator[Base
         # 同一Coding Agent的状态更新复用原活动，直到Coding Agent进入终态。
         yield state.update_activity(activity, values)
     yield from _a2a_tool_lifecycle(message, state)
+    yield from _a2a_message_events(message, remote_state, state)
 
 
 class CustomEventHandler:

@@ -133,7 +133,7 @@ class A2AClient:
                             "log_type": "business",
                             "rpc_method": method,
                             "event_index": event_count,
-                            "response_body": result,
+                            **response_log_fields(result),
                         },
                     )
                     yield result
