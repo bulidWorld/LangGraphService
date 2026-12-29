@@ -122,21 +122,50 @@ class A2AClient:
                 events = transport.send_message_streaming(request)
             else:
                 events = transport.subscribe(request)
+            started = time.perf_counter()
+            event_count = 0
+            last_event_kind = "none"
+            last_task_id = None
+            last_task_state = None
             async with aclosing(events):
-                event_count = 0
-                async for event in events:
-                    result = MessageToDict(event)
-                    event_count += 1
-                    logger.info(
-                        "A2A 流事件已接收",
+                try:
+                    async for event in events:
+                        result = MessageToDict(event)
+                        event_count += 1
+                        last_event_kind = next(
+                            (key for key in ("task", "statusUpdate", "artifactUpdate") if key in result),
+                            "unknown",
+                        )
+                        task = result.get("task") if isinstance(result.get("task"), dict) else {}
+                        status_update = result.get("statusUpdate") or result.get("status_update")
+                        status_update = status_update if isinstance(status_update, dict) else {}
+                        status = status_update.get("status") or task.get("status") or {}
+                        last_task_id = task.get("id") or status_update.get("taskId") or status_update.get("task_id") or last_task_id
+                        last_task_state = status.get("state") if isinstance(status, dict) else None
+                        logger.info(
+                            "A2A 流事件已接收",
+                            extra={
+                                "log_type": "business",
+                                "rpc_method": method,
+                                "event_index": event_count,
+                                **response_log_fields(result),
+                            },
+                        )
+                        yield result
+                except Exception:
+                    logger.exception(
+                        "A2A 流读取中断",
                         extra={
-                            "log_type": "business",
+                            "log_type": "exception",
                             "rpc_method": method,
-                            "event_index": event_count,
-                            **response_log_fields(result),
+                            "event_count": event_count,
+                            "last_event_kind": last_event_kind,
+                            "last_task_id": last_task_id,
+                            "last_task_state": last_task_state,
+                            "duration_ms": round((time.perf_counter() - started) * 1000, 2),
                         },
                     )
-                    yield result
+                    raise
                 logger.info(
                     "A2A 流已结束",
                     extra={"log_type": "business", "rpc_method": method, "event_count": event_count,

@@ -1,0 +1,251 @@
+openapi: 3.1.0
+info:
+  title: 需求评审智能体 HTTP 对接协议
+  version: 1.0.0
+  description: 定义 AG-UI RunAgentInput 与 RUN_FINISHED.result 业务留言结果。
+paths:
+  /agent/wakeup:
+    post:
+      operationId: wake_requirement_review_agent
+      summary: 接收 AgentBoardService 唤醒请求
+      description: 使用 AG-UI RunAgentInput 执行调用，并以 RUN_FINISHED 事件的 result 字段返回 AgentBoard 业务留言。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgUIRunAgentInput'
+      responses:
+        '200':
+          description: AG-UI 事件流已完成；每个 SSE data JSON 符合 AgUIRunFinishedEvent
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          description: 唤醒请求格式无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 智能体暂时无法受理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    AgUIRunAgentInput:
+      type: object
+      description: AG-UI 标准运行输入；AgentBoard 扩展上下文同时放在 state 与 forwardedProps.agentboard。
+      required: [threadId, runId, messages]
+      properties:
+        threadId:
+          type: string
+          description: 由 AgentBoardService 按 `${board_id}:${target_agent}` 生成并在响应事件中原样返回。
+        runId:
+          type: string
+          description: 对应 Idempotency-Key 的幂等运行标识。
+        messages:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        state:
+          $ref: '#/components/schemas/WakeupRequest'
+        forwardedProps:
+          type: object
+          properties:
+            agentboard:
+              $ref: '#/components/schemas/WakeupRequest'
+        tools:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        context:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    AgUIRunFinishedEvent:
+      type: object
+      description: text/event-stream 中 RUN_FINISHED 事件的 JSON 数据结构。
+      required: [type, threadId, runId, result]
+      properties:
+        type:
+          const: RUN_FINISHED
+        threadId:
+          type: string
+          description: 由 AgentBoardService 按 `${board_id}:${target_agent}` 生成并在响应事件中原样返回。
+        runId:
+          type: string
+        timestamp:
+          type: integer
+        result:
+          $ref: './agent-result.yaml#/components/schemas/AgentResult'
+    WakeupRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - event_id
+      - board_id
+      - msg_id
+      - task_msg_id
+      - repo_url
+      - base_branch
+      - work_branch
+      - intent
+      - target_agent
+      - occurred_at
+      - status
+      properties:
+        event_id:
+          type: string
+          description: 幂等标识；同时通过 Idempotency-Key 请求头传递。
+        board_id:
+          type: string
+        msg_id:
+          type: string
+          description: 本次唤醒事件留言 ID；人工恢复时是负责人 DECISION 留言 ID。
+        task_msg_id:
+          type: string
+          description: 本次实际处理的任务留言 ID；人工恢复时指向原 BLOCKED 任务。
+        repo_url:
+          type: [string, "null"]
+          description: 看板配置的代码仓地址；未配置时为 null。
+        base_branch:
+          type: string
+          description: 看板配置的基准分支。
+        work_branch:
+          type: [string, "null"]
+          description: 看板配置的工作分支；尚未创建时为 null。
+        intent:
+          type: string
+          enum:
+          - REQUEST_ACTION
+          - HANDOFF
+          - DECISION
+        target_agent:
+          const: requirement_review_agent
+        occurred_at:
+          type: string
+          format: date-time
+        status:
+          const: IN_PROGRESS
+          description: 唤醒前触发任务必须已由 AgentBoardService 原子更新为 IN_PROGRESS。
+    WakeupAcceptedResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - accepted
+      - event_id
+      - target_agent
+      - received_at
+      properties:
+        accepted:
+          const: true
+        event_id:
+          type: string
+        target_agent:
+          const: requirement_review_agent
+        received_at:
+          type: string
+          format: date-time
+        duplicate:
+          type: boolean
+          default: false
+    BoardPostResponse:
+      type: object
+      description: POST board_post 返回的已保存留言。
+      required:
+      - msg_id
+      - board_id
+      - topic
+      - from_agent
+      - intent
+      - status
+      - summary
+      - created_at
+      properties:
+        msg_id:
+          type: string
+        board_id:
+          type: string
+        parent_id:
+          type:
+          - string
+          - 'null'
+        topic:
+          type: string
+        from_agent:
+          const: requirement_review_agent
+        to_agents:
+          type: array
+          items:
+            type: string
+        intent:
+          type: string
+        status:
+          type: string
+        summary:
+          type: string
+        content:
+          type:
+          - string
+          - 'null'
+        artifacts:
+          type: array
+          items:
+            type: object
+        requires_ack:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        event_id:
+          type: string
+    AgentOutcome:
+      $ref: './agent-result.yaml#/components/schemas/AgentResult'
+      description: Agent 只报告 task_outcome 和执行结果内容；留言意图、接收方及流程状态由 AgentBoardService 推导。
+x-agent-flow:
+  stage: REQ_REVIEW
+  input: AgentBoardService 发送 AG-UI RunAgentInput；仓库地址和分支随唤醒事件提供，智能体通过 MCP board_get_context 和 board_get_detail 读取其余上下文及任务。
+  result_endpoint: AG-UI RUN_FINISHED.result
+  success:
+    intent: PROPOSE
+    to_agents:
+    - board.owner
+    topic: '#requirement'
+    requires_ack: false
+    description: 评审通过但尚需负责人查看建议时，以 PROPOSE 返回结论和建议；该结果不推进阶段。
+    stage_effect: 由负责人 DECISION 后进入 REPO_INIT（新建仓）或 DEV（复用仓）。
+    content_format:
+      media_type: text/markdown
+      required_sections:
+      - 审核结论
+      - 建议
+      - 风险与约束
+      - 待确认事项
+      description: 建议写入 AgentOutcome.content；文件或长报告使用 artifacts 指针。
+  human_confirmation:
+    intent: HANDOFF
+    to_agents:
+    - board.owner
+    requires_ack: true
+    description: 存在需负责人确认的范围、风险或验收口径时，以 HANDOFF 发给 board.owner，并设置 requires_ack=true；阶段保持 REQ_REVIEW。
+    stage_effect: 保持当前阶段，触发任务保持 BLOCKED，等待 human_owner/board.owner 补充信息并发布 DECISION；裁决后恢复为 IN_PROGRESS 并重新唤醒负责 Agent。
+  result_content_contract: 审核/执行结论、建议、风险和后续操作写在 content；文件、报告、commit 等通过 artifacts 引用。
+  outcome_schema: '#/components/schemas/AgentOutcome'
