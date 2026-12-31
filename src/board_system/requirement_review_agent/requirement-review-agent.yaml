@@ -4,11 +4,18 @@ info:
   version: 1.0.0
   description: 定义 AG-UI RunAgentInput 与 RUN_FINISHED.result 业务留言结果。
 paths:
-  /agent/wakeup:
+  /requirement_review_agent/wakeup:
     post:
       operationId: wake_requirement_review_agent
       summary: 接收 AgentBoardService 唤醒请求
       description: 使用 AG-UI RunAgentInput 执行调用，并以 RUN_FINISHED 事件的 result 字段返回 AgentBoard 业务留言。
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+        description: 必须与 state.event_id 和 forwardedProps.agentboard.event_id 一致。
       requestBody:
         required: true
         content:
@@ -222,7 +229,7 @@ components:
       description: Agent 只报告 task_outcome 和执行结果内容；留言意图、接收方及流程状态由 AgentBoardService 推导。
 x-agent-flow:
   stage: REQ_REVIEW
-  input: AgentBoardService 发送 AG-UI RunAgentInput；仓库地址和分支随唤醒事件提供，智能体通过 MCP board_get_context 和 board_get_detail 读取其余上下文及任务。
+  input: AgentBoardService 发送 AG-UI RunAgentInput；仓库地址、分支及看板上下文随唤醒事件提供。存在 repo_url 时读取 design MCP resource skill://design/SKILL.md、克隆仓库、按需求修改并提交推送；无 repo_url 时从零开始设计。代码仓文件操作使用本地 Agno FileTools。
   result_endpoint: AG-UI RUN_FINISHED.result
   success:
     intent: PROPOSE
@@ -247,5 +254,5 @@ x-agent-flow:
     requires_ack: true
     description: 存在需负责人确认的范围、风险或验收口径时，以 HANDOFF 发给 board.owner，并设置 requires_ack=true；阶段保持 REQ_REVIEW。
     stage_effect: 保持当前阶段，触发任务保持 BLOCKED，等待 human_owner/board.owner 补充信息并发布 DECISION；裁决后恢复为 IN_PROGRESS 并重新唤醒负责 Agent。
-  result_content_contract: 审核/执行结论、建议、风险和后续操作写在 content；文件、报告、commit 等通过 artifacts 引用。
+  result_content_contract: 审核/执行结论、建议、风险和后续操作写在 content；新增或修改的代码仓文件、提交 SHA 等通过 artifacts 和 content 引用。
   outcome_schema: '#/components/schemas/AgentOutcome'

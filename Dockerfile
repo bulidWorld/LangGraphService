@@ -5,6 +5,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# 仓库型 Agent 需要 Git 命令执行克隆、提交和推送。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 # 将源码、数据库定义和同步工具一并放入镜像。
 COPY pyproject.toml ./
 COPY build_meta.json ./build_meta.json

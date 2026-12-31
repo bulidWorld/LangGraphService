@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "LangGraph agent for Kubernetes incident investigation"
 requires-python = ">=3.11"
 dependencies = [
+  "agno>=3.3.6,<4",
   "ag-ui-langgraph[fastapi]>=0.0.47",
   "ag-ui-protocol>=1.0.0",
   "fastapi>=0.115.0",
@@ -33,7 +34,7 @@ db = ["sqlalchemy[asyncio]>=2.0.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["k8s_ops_agent*", "a2a_client*", "auto_test_agent*", "agent_state*", "tools*"]
+include = ["k8s_ops_agent*", "a2a_client*", "auto_test_agent*", "agent_state*", "board_system*", "tools*"]
 
 [tool.setuptools.package-dir]
 "" = "src"
