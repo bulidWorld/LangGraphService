@@ -25,7 +25,7 @@ data:
   CONTEXT_COMPRESSION_FALLBACK_TURNS: "200"
   A2A_ENDPOINT: "http://coding-agent-service.coding-agent.svc.cluster.local:8000/coding-agent-service/"
   A2A_TIMEOUT_SECONDS: "60"
-  DESIGN_MCP_URL: "http://10.97.218.34:8000/mcp"
+  DESIGN_MCP_URL: "http://skill-market.agent.svc.cluster.local:8000/mcp"
   CODEX_GATEWAY_BASE_URL: "http://192.168.100.133:8787/v1"
   CODEX_MODEL: "gpt-6-luna"
   CODEX_REASONING_EFFORT: "low"
