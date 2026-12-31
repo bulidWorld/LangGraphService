@@ -12,7 +12,8 @@ const codex = new Codex({
 });
 const thread = codex.startThread({
   workingDirectory: request.workspace,
-  sandboxMode: "workspace-write",
+  sandboxMode: "danger-full-access",
+  approvalPolicy: "never",
   model: process.env.CODEX_MODEL,
   modelReasoningEffort: process.env.CODEX_REASONING_EFFORT,
 });
