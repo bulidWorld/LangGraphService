@@ -160,6 +160,17 @@ def changed_files(repository: Path) -> list[str]:
     return [line[3:].strip().strip('"') for line in output.splitlines() if len(line) > 3]
 
 
+def files_committed_since(repository: Path, baseline: str) -> list[str]:
+    """列出基线提交之后已提交变更涉及的仓库相对路径。
+
+    参数：repository 为目标仓库；baseline 为开始任务前记录的 Git 提交 SHA。
+    返回值：相对于 baseline 已提交的文件路径列表。
+    """
+
+    output = run_git(repository, "diff", "--name-only", f"{baseline}..HEAD")
+    return [line.strip() for line in output.splitlines() if line.strip()]
+
+
 def commit_and_push(repository: Path, message: str) -> str:
     """提交工作区变更并推送当前分支到 origin。
 

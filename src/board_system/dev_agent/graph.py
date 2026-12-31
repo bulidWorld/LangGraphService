@@ -18,10 +18,12 @@ from board_system.dev_agent.prompt import build_dev_prompt
 from board_system.dev_agent.repository import (
     changed_files,
     commit_and_push,
+    files_committed_since,
     install_schema_resources,
     pull_repository,
     read_schema_resources,
     repository_workspace,
+    run_git,
 )
 from board_system.dev_agent.state import DevAgentState
 from k8s_ops_agent.observability import build_opik_graph
@@ -127,6 +129,7 @@ async def setup_workspace_node(
     try:
         resources = await read_schema_resources()
         repository = await pull_repository(config, repo_url.strip(), branch.strip())
+        baseline_commit = await asyncio.to_thread(run_git, repository, "rev-parse", "HEAD")
         install_schema_resources(repository, resources)
     except Exception as error:
         return {
@@ -137,6 +140,7 @@ async def setup_workspace_node(
         }
     return {
         "repository_path": str(repository),
+        "baseline_commit": baseline_commit,
         "skill_text": resources["skill"],
         "workspace_files": [
             {"path": "script/sync_schema.py", "type": "repository_file"},
@@ -217,7 +221,14 @@ async def commit_node(state: DevAgentState, config: RunnableConfig) -> dict[str,
     if result.get("task_outcome", {}).get("status") == "BLOCKED":
         return {"messages": [AIMessage(content=json.dumps(result, ensure_ascii=False))]}
     repository = repository_workspace(config)
-    files = await asyncio.to_thread(changed_files, repository)
+    baseline = str(state.get("baseline_commit", ""))
+    committed_files = (
+        await asyncio.to_thread(files_committed_since, repository, baseline)
+        if baseline
+        else []
+    )
+    pending_files = await asyncio.to_thread(changed_files, repository)
+    files = sorted(set(committed_files) | set(pending_files))
     if not files:
         result["artifacts"] = []
         result["content"] = str(result.get("content", "")) + "\n\n未检测到文件变更，因此没有创建 Git 提交。"
@@ -235,10 +246,13 @@ async def commit_node(state: DevAgentState, config: RunnableConfig) -> dict[str,
     message = response_text.strip().splitlines()[0].strip(' `"')
     if not message:
         return {"agent_result": blocked_result("LLM 未能生成有效 Git commit message。")}
-    try:
-        sha = await asyncio.to_thread(commit_and_push, repository, message)
-    except (OSError, subprocess.SubprocessError) as error:
-        return {"agent_result": blocked_result(f"Git 提交或推送失败：{error}")}
+    if pending_files:
+        try:
+            sha = await asyncio.to_thread(commit_and_push, repository, message)
+        except (OSError, subprocess.SubprocessError) as error:
+            return {"agent_result": blocked_result(f"Git 提交或推送失败：{error}")}
+    else:
+        sha = await asyncio.to_thread(run_git, repository, "rev-parse", "HEAD")
     artifacts = [{"path": path, "type": "repository_change"} for path in files]
     result["artifacts"] = artifacts
     result["content"] = str(result.get("content", "")) + f"\n\nGit commit：`{sha}`（{message}）"

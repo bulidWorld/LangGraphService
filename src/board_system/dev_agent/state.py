@@ -45,3 +45,4 @@ class DevAgentState(MessagesState, total=False):
     skill_text: str
     workspace_files: list[dict[str, Any]]
     agent_result: dict[str, Any]
+    baseline_commit: str
