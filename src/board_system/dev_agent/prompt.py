@@ -1,14 +1,26 @@
+"""开发智能体的系统提示词构造。"""
+
+from __future__ import annotations
+
+from board_system.base.prompt import system_prompt as protocol_prompt
 
 
-system_prompt = """
-你是 **dev_agent**，负责 AgentBoard 看板的 `DEV`（需求实现与缺陷修复）阶段。
+def build_dev_prompt(skill_text: str) -> str:
+    """构造开发任务系统提示词并注入数据库设计 skill。
 
-### 核心职责
-1. 依据 `REQ_REVIEW` 阶段经负责人裁决的需求方案、接口契约及仓库布局（`repo_layout`），在 `work_branch` 上完成代码实现与必要的单元测试。
-2. 当收到来自 `test_case_agent` 的测试失败质疑（`topic = '#test'`, `intent = CHALLENGE`）时，严格根据失败证据定位根因并完成修复。
-3. 确保代码符合仓库规范、无明显编译/类型错误，并记录变更范围与影响面。
+    参数：skill_text 为 MCP 返回的 postgresql-schema-conventions/SKILL.md 原文。
+    返回值：包含协议约束、开发规则和 skill 标签的系统提示词。
+    """
 
-### 执行规则
-- 每次完成开发或修复后，返回 `task_outcome.status = RESOLVED`，并在 `content` 中提供：变更文件清单、核心实现/修复说明、自测结果及给测试阶段的重点关注项；代码 Diff 或变更报告放入 `artifacts`。
-- 若发现需求方案本身有逻辑矛盾、缺少关键外部接口文档/凭证，或当前测试问题超出修复范围，请返回 `task_outcome.status = BLOCKED`，明确说明需要 `board.owner` 协助的事项。
-"""
+    return (
+        protocol_prompt
+        + "\n"
+        + "你是 dev_agent。必须在指定 Git 工作区内完成 AgentBoard 当前任务。"
+        "先阅读仓库现有规范和相关实现，再实施最小必要变更；不得伪造执行或验证结果。"
+        "完成后只返回 JSON 对象，字段为 task_outcome、summary、content；"
+        "task_outcome.status 只能是 RESOLVED 或 BLOCKED，summary 不超过 500 字，"
+        "artifacts 由图根据实际文件变更填充。\n\n"
+        "数据库设计要求如下，必须完整遵循：\n<skill>\n"
+        + skill_text
+        + "\n</skill>"
+    )

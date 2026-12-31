@@ -4,11 +4,18 @@ info:
   version: 1.0.0
   description: 定义 AG-UI RunAgentInput 与 RUN_FINISHED.result 业务留言结果。
 paths:
-  /agent/wakeup:
+  /dev_agent/wakeup:
     post:
       operationId: wake_dev_agent
       summary: 接收 AgentBoardService 唤醒请求
       description: 使用 AG-UI RunAgentInput 执行调用，并以 RUN_FINISHED 事件的 result 字段返回 AgentBoard 业务留言。
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+        description: 必须与 state.event_id 和 forwardedProps.agentboard.event_id 一致。
       requestBody:
         required: true
         content:

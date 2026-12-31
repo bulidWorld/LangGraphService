@@ -1,0 +1,26 @@
+openapi: 3.1.0
+components:
+  schemas:
+    AgentResult:
+      type: object
+      additionalProperties: false
+      required: [task_outcome, summary, content, artifacts]
+      properties:
+        task_outcome:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [RESOLVED, BLOCKED]
+        summary:
+          type: string
+          maxLength: 500
+        content:
+          type: string
+        artifacts:
+          type: array
+          items:
+            type: object
+            additionalProperties: true

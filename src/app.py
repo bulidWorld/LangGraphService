@@ -14,6 +14,8 @@ from auto_test_agent.server import router as auto_test_router
 from agent_state.router import router as agent_state_router
 from board_system.requirement_review_agent.server import lifespan as requirement_review_lifespan
 from board_system.requirement_review_agent.server import router as requirement_review_router
+from board_system.dev_agent.server import lifespan as dev_agent_lifespan
+from board_system.dev_agent.server import router as dev_agent_router
 from k8s_ops_agent.middleware import AccessLogMiddleware
 from k8s_ops_agent.observability import logger
 from k8s_ops_agent.server import lifespan as k8s_ops_lifespan
@@ -32,6 +34,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await stack.enter_async_context(k8s_ops_lifespan(app))
         await stack.enter_async_context(auto_test_lifespan(app))
         await stack.enter_async_context(requirement_review_lifespan(app))
+        await stack.enter_async_context(dev_agent_lifespan(app))
         yield
 
 
@@ -56,6 +59,7 @@ app.include_router(k8s_ops_router, prefix=f"/{SERVICE_NAME}")
 app.include_router(auto_test_router, prefix=f"/{SERVICE_NAME}")
 app.include_router(agent_state_router, prefix=f"/{SERVICE_NAME}")
 app.include_router(requirement_review_router, prefix=f"/{SERVICE_NAME}")
+app.include_router(dev_agent_router, prefix=f"/{SERVICE_NAME}")
 
 
 @app.get(f"/{SERVICE_NAME}/health")
@@ -68,7 +72,7 @@ async def health(request: Request) -> dict[str, object]:
     """
     logger.debug("Health check completed", extra={"log_type": "business"})
     agents = []
-    for state_name in ("k8s_ops_agent", "auto_test_agent", "requirement_review_agent"):
+    for state_name in ("k8s_ops_agent", "auto_test_agent", "requirement_review_agent", "dev_agent"):
         agent = getattr(request.app.state, state_name, None)
         if agent is not None:
             agents.append({"name": agent.name})
