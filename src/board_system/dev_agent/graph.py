@@ -9,9 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Literal
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -44,6 +43,39 @@ class AgentResultPayload(BaseModel):
     task_outcome: AgentTaskOutcome
     summary: str = Field(max_length=500)
     content: str
+
+
+async def invoke_codex(workspace: Path, prompt: str) -> str:
+    """在指定工作目录调用配置好的 Codex SDK 并返回最终回复文本。
+
+    参数：workspace 为 SDK 工作目录；prompt 为本轮任务文本。
+    返回值：Codex SDK 最终回复；进程失败或输出不合法时抛出 RuntimeError。
+    """
+
+    runner = Path(__file__).with_name("codex_runner.js")
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "node", str(runner),
+            cwd=str(workspace),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=os.environ.copy(),
+        )
+        request_data = json.dumps({"workspace": str(workspace), "prompt": prompt}).encode()
+        stdout, stderr = await process.communicate(request_data)
+    except OSError as error:
+        raise RuntimeError(f"无法启动 Codex SDK：{error}") from error
+    if process.returncode:
+        detail = stderr.decode(errors="replace")[-3000:]
+        raise RuntimeError(f"Codex SDK 执行失败：{detail}")
+    try:
+        payload = json.loads(stdout.decode())
+    except json.JSONDecodeError as error:
+        raise RuntimeError("Codex SDK 未返回有效 JSON") from error
+    if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+        raise RuntimeError("Codex SDK 未返回最终文本")
+    return payload["text"]
 
 
 def blocked_result(message: str) -> dict[str, Any]:
@@ -152,26 +184,11 @@ async def codex_development_node(
         + "\n\n请在当前工作目录完成任务。先读取仓库指引和相关代码，完成实现并执行适当验证。"
         "只输出符合 AgentResultPayload 的 JSON，不要返回 artifacts 字段。"
     )
-    runner = Path(__file__).with_name("codex_runner.js")
     try:
-        process = await asyncio.create_subprocess_exec(
-            "node", str(runner),
-            cwd=str(repository),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=os.environ.copy(),
-        )
-        request_data = json.dumps({"workspace": str(repository), "prompt": prompt}).encode()
-        stdout, stderr = await process.communicate(request_data)
-    except OSError as error:
-        return {"agent_result": blocked_result(f"无法启动 Codex SDK：{error}")}
-    if process.returncode:
-        detail = stderr.decode(errors="replace")[-3000:]
-        return {"agent_result": blocked_result(f"Codex SDK 执行失败：{detail}")}
+        response_text = await invoke_codex(repository, prompt)
+    except RuntimeError as error:
+        return {"agent_result": blocked_result(str(error))}
     try:
-        payload = json.loads(stdout.decode())
-        response_text = payload.get("text", "")
         parsed = json.loads(response_text)
         validated = AgentResultPayload.model_validate(parsed)
     except (json.JSONDecodeError, AttributeError, ValueError) as error:
@@ -212,12 +229,10 @@ async def commit_node(state: DevAgentState, config: RunnableConfig) -> dict[str,
         + str(result.get("summary", ""))
     )
     try:
-        response = await ChatOpenAI(
-            model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0
-        ).ainvoke([SystemMessage(content="你负责编写 Git 提交说明。"), HumanMessage(content=prompt)])
-    except Exception as error:
+        response_text = await invoke_codex(repository, prompt)
+    except RuntimeError as error:
         return {"agent_result": blocked_result(f"生成 Git commit message 失败：{error}")}
-    message = str(response.content).strip().splitlines()[0].strip(' `"')
+    message = response_text.strip().splitlines()[0].strip(' `"')
     if not message:
         return {"agent_result": blocked_result("LLM 未能生成有效 Git commit message。")}
     try:
